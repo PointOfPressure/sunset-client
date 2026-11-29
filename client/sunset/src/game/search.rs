@@ -78,6 +78,13 @@ fn in_order(typed: &str, target: &str) -> bool {
     typed.chars().next() == target.chars().next() && typed.chars().all(|c| rest.any(|t| t == c))
 }
 
+// A setting's name matches a typed word that starts one of its words, or its words from there on run together
+// ("foodprev" for Food preview), never one inside a word: "view" is not Food preview's.
+fn setting_matches(word: &str, setting: &str) -> bool {
+    let w = words(setting);
+    (0..w.len()).any(|i| w[i].starts_with(word) || (word.len() > w[i].len() && w[i..].concat().starts_with(word)))
+}
+
 // How well one typed word matches a module, and the settings it matched (by name only, when nothing better did).
 fn word_score(word: &str, m: &Module, name: &str, name_words: &[String], initials: &str, alias: &[String], settings: &mut Vec<usize>) -> u32 {
     let long = word.len() >= 3;
@@ -112,7 +119,7 @@ fn word_score(word: &str, m: &Module, name: &str, name_words: &[String], initial
         // Modules' settings are the other modules' names (which of them the menus list): a search for a module finds
         // the module, not a switch under Modules that reads as the module being on.
         for (j, s) in m.settings.iter().enumerate().filter(|_| m.name != "Modules") {
-            if words(s.name).iter().any(|w| w.starts_with(word)) || (word.len() >= 4 && norm(s.name).contains(word)) {
+            if setting_matches(word, s.name) {
                 settings.push(j);
             }
         }
@@ -243,6 +250,20 @@ mod tests {
         let modules = &state.modules[at("Modules")];
         assert_eq!(word_score("xray", modules, "modules", &["modules".to_owned()], "m", &[], &mut settings), 0);
         assert!(settings.is_empty());
+    }
+
+    // A setting is found by its words' starts, not by letters inside one: "view" is in Food preview's "preview".
+    #[test]
+    fn settings_match_at_a_word_start() {
+        let state = State::new();
+        let at = |name: &str| state.modules.iter().position(|m| m.name == name).unwrap();
+        let found = results(&state.modules, "hand view");
+        assert_eq!(best(&state, "hand view"), Some("Hand View"));
+        assert!(found[at("HUD")].is_none());
+        let hud = results(&state.modules, "food prev")[at("HUD")].clone().expect("HUD has a Food preview setting");
+        assert_eq!(state.modules[at("HUD")].settings[hud.settings[0]].name, "Food preview");
+        assert!(setting_matches("foodprev", "Food preview"));
+        assert!(!setting_matches("view", "Food preview"));
     }
 
     #[test]
