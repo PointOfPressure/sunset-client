@@ -4968,6 +4968,7 @@ dependencies = [
  "gpui-fast",
  "gpui-fast-platform",
  "image",
+ "log",
  "lyon_tessellation",
  "minisign-verify",
  "png 0.18.1",

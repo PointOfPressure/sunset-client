@@ -10,6 +10,8 @@ description = "Sunset launcher: installs the signed prebuilt Sunset client for i
 gpui = { package = "gpui-fast", version = "0.1.15" }
 gpui_platform = { package = "gpui-fast-platform", version = "0.1.15", features = ["x11", "wayland"] }
 async-channel = "2"
+# The UI libraries' own reports (the GPU gpui-fast-windows picked, adapters that failed) in launcher.log (startup.rs).
+log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }

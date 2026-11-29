@@ -11,6 +11,7 @@ mod fx;
 mod nick_field;
 mod plugins;
 mod selfupdate;
+mod startup;
 mod ui;
 
 use std::sync::atomic::AtomicBool;

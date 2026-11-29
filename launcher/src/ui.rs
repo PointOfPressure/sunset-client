@@ -4,6 +4,7 @@ use crate::core::{self, Account, Manifest, Paths, Release, Settings, SignIn};
 use crate::fx;
 use crate::plugins::{self, Phase};
 use crate::selfupdate;
+use crate::startup;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Animation, AnimationExt as _, SpringAnimation, TextRun, ease_out_quint, quadratic,
@@ -2753,6 +2754,8 @@ fn desktop_entry() {
 
 /// Opens the window; `open` are .profile files the launcher was handed, imported once it is up.
 pub fn run(open: Vec<PathBuf>) {
+    // Before the platform starts: creating its DirectX devices can already fail (a panic).
+    startup::begin(&Paths::new());
     #[cfg(target_os = "linux")]
     desktop_entry();
     Application::with_platform(gpui_platform::current_platform(false)).run(move |cx: &mut App| {
@@ -2761,7 +2764,7 @@ pub fn run(open: Vec<PathBuf>) {
             std::borrow::Cow::Borrowed(include_bytes!("../../assets/inter-bold.ttf").as_slice()),
         ];
         if let Err(e) = cx.text_system().add_fonts(fonts) {
-            eprintln!("sunset-launcher: fonts: {e}");
+            startup::write(&format!("fonts: {e:#}"));
         }
         let bounds = Bounds::centered(None, size(px(WINDOW.0), px(WINDOW.1)), cx);
         let opts = WindowOptions {
@@ -2782,9 +2785,13 @@ pub fn run(open: Vec<PathBuf>) {
                 launcher
             })
         });
-        if let Err(e) = opened {
-            eprintln!("sunset-launcher: can't open a window: {e}");
-            cx.quit();
+        match opened {
+            Ok(_) => startup::window_up(),
+            // The whole chain: which step of the renderer failed (devices, resources, global elements, pipelines...).
+            Err(e) => {
+                startup::fatal(&format!("can't open a window: {e:#}"), &format!("{e:?}"));
+                cx.quit();
+            }
         }
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         // A plugin build must not outlive the launcher: it would hold cargo's lock and could still switch the
@@ -2797,4 +2804,5 @@ pub fn run(open: Vec<PathBuf>) {
         cx.activate(true);
     });
     plugins::stop_builds();
+    startup::show_fatal();
 }
