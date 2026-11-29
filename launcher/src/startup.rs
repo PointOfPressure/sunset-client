@@ -15,6 +15,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static LOG: OnceLock<PathBuf> = OnceLock::new();
+/// The file that says a start without DirectComposition worked here (see `fallback`).
+static NO_DC: OnceLock<PathBuf> = OnceLock::new();
+/// The window couldn't open with DirectComposition: start again without it once the app has quit.
+static RELAUNCH: AtomicBool = AtomicBool::new(false);
+/// What gpui-fast-windows reads, once, when its platform starts: "1" makes the renderer draw into a plain swap chain
+/// for the window instead of a DirectComposition one. A failed window can only be retried from a new process.
+const DC_ENV: &str = "GPUI_DISABLE_DIRECT_COMPOSITION";
+/// Set on the relaunch: the log keeps the first attempt's lines, and a window that opens saves the fallback.
+const RETRY_ENV: &str = "SUNSET_LAUNCHER_DC_RETRY";
 /// One writer at a time: a panic on another thread can race the UI thread's lines.
 static WRITE: Mutex<()> = Mutex::new(());
 /// Set once the window is open: after that a failure has the window to show it in, and the log takes only warnings.
@@ -28,10 +37,24 @@ pub fn begin(paths: &Paths) {
     let path = paths.root.join("launcher.log");
     let _ = std::fs::create_dir_all(&paths.root);
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if let Ok(mut f) = File::create(&path) {
+    let retry = std::env::var_os(RETRY_ENV).is_some();
+    // The relaunch appends: the first attempt's error stays in the log.
+    let file = if retry { OpenOptions::new().create(true).append(true).open(&path) } else { File::create(&path) };
+    if let Ok(mut f) = file {
         let _ = writeln!(f, "sunset-launcher {} ({}), started at unix time {started}", core::VERSION, core::PLATFORM);
     }
+    let no_dc = paths.root.join("no-direct-composition");
+    if cfg!(windows) && std::env::var_os(DC_ENV).is_none() && no_dc.is_file() {
+        // SAFETY: called from `ui::run` before the platform (and so any thread of the launcher's) starts; nothing
+        // reads the environment concurrently.
+        unsafe { std::env::set_var(DC_ENV, "1") };
+    }
+    let _ = NO_DC.set(no_dc);
     let _ = LOG.set(path);
+    if let Some(v) = std::env::var_os(DC_ENV) {
+        let why = if retry { "a retry" } else if NO_DC.get().is_some_and(|f| f.is_file()) { "saved by an earlier start" } else { "set outside" };
+        let _ = (|| writeln!(OpenOptions::new().append(true).open(LOG.get()?).ok()?, "{DC_ENV}={} ({why})", v.to_string_lossy()).ok())();
+    }
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let msg = info
@@ -58,6 +81,12 @@ pub fn begin(paths: &Paths) {
 /// The window opened: later failures are shown in it, and the UI libraries' info lines no longer go to the log.
 pub fn window_up() {
     WINDOW_UP.store(true, Ordering::SeqCst);
+    if std::env::var_os(RETRY_ENV).is_some()
+        && let Some(f) = NO_DC.get()
+    {
+        let _ = std::fs::write(f, "The window opened without DirectComposition here; delete this file to try it again.\n");
+        write(&format!("the window opened without DirectComposition: later starts skip it (until {} is deleted)", f.display()));
+    }
     log::set_max_level(log::LevelFilter::Warn);
 }
 
@@ -78,8 +107,37 @@ pub fn fatal(summary: &str, detail: &str) {
     *FATAL.lock().unwrap_or_else(|e| e.into_inner()) = Some(summary.to_owned());
 }
 
-/// After the app has quit: the message box for the failure `fatal` recorded, if there was one, then exit code 1.
+/// The window can't open. On Windows, when DirectComposition was in use, it is retried without it (see `show_fatal`);
+/// otherwise this is `fatal`.
+pub fn window_failed(summary: &str, detail: &str) {
+    if cfg!(windows) && std::env::var_os(DC_ENV).is_none() {
+        write(summary);
+        write(&format!("details: {detail}"));
+        write(&format!("retrying with {DC_ENV}=1"));
+        RELAUNCH.store(true, Ordering::SeqCst);
+        return;
+    }
+    // A saved fallback that fails too may be stale (a new driver): the next start tries DirectComposition again.
+    if std::env::var_os(RETRY_ENV).is_none()
+        && let Some(f) = NO_DC.get()
+    {
+        let _ = std::fs::remove_file(f);
+    }
+    fatal(summary, detail);
+}
+
+/// After the app has quit: the relaunch `window_failed` asked for, or the message box for the failure `fatal`
+/// recorded, if there was one, then exit code 1.
 pub fn show_fatal() {
+    if RELAUNCH.load(Ordering::SeqCst) {
+        let started = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe).args(std::env::args_os().skip(1)).env(DC_ENV, "1").env(RETRY_ENV, "1").spawn()
+        });
+        match started {
+            Ok(_) => std::process::exit(0),
+            Err(e) => fatal("can't open a window, and can't start again without DirectComposition", &format!("{e:#}")),
+        }
+    }
     let summary = FATAL.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(summary) = summary {
         message_box(&summary);

@@ -2789,7 +2789,7 @@ pub fn run(open: Vec<PathBuf>) {
             Ok(_) => startup::window_up(),
             // The whole chain: which step of the renderer failed (devices, resources, global elements, pipelines...).
             Err(e) => {
-                startup::fatal(&format!("can't open a window: {e:#}"), &format!("{e:?}"));
+                startup::window_failed(&format!("can't open a window: {e:#}"), &format!("{e:?}"));
                 cx.quit();
             }
         }
