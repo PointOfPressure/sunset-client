@@ -10,6 +10,15 @@ section of the version they build into the signed manifest, and the launcher sho
 
 ## Unreleased
 
+## 2.1.1
+
+### Fixed
+- **Windows: the launcher opens on PCs where a double click did nothing. When its window can't be drawn with DirectComposition it starts again without it (and remembers); if the window still can't open, a box says why and `launcher.log` in its data folder has the details (by vs.)**
+- Dashboard search: settings match only at the start of one of their words, so "hand view" no longer lists HUD's Food preview (by vs.)
+
+### Changed
+- Dashboard: Fold all sits on the search box's row instead of a line of its own (by vs.)
+
 ## 2.1.0
 
 ### New

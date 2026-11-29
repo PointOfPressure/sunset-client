@@ -12,7 +12,7 @@ Sunset adds over 160 modules to Horizon: combat, movement, building, ESP and wor
 a click menu or chat commands, can be bound to a key, and can be saved as a profile. It is written in Rust and
 compiled into the game.
 
-**Current version:** Sunset 2.1.0, for Horizon main of 23 Nov 2026 (`2e7d2c6`, with Sunset's hook patches: fork `9defaa0`).
+**Current version:** Sunset 2.1.1, for Horizon main of 23 Nov 2026 (`2e7d2c6`, with Sunset's hook patches: fork `9defaa0`).
 
 ![Sunset's click menu with the Combat, Movement, Player, Render, World and Client panels](docs/images/gui-overview.png)
 
@@ -59,7 +59,8 @@ working after Horizon removes a Nightly (or, since 24 Nov 2026, its whole GitHub
 
 | Sunset | Horizon |
 | --- | --- |
-| **2.1.0** (current) | main of 23 Nov 2026, `2e7d2c6`, with Sunset's hook patches (fork `9defaa0`) |
+| **2.1.1** (current) | main of 23 Nov 2026, `2e7d2c6`, with Sunset's hook patches (fork `9defaa0`) |
+| 2.1.0 | main of 23 Nov 2026, `2e7d2c6`, with Sunset's hook patches (fork `9defaa0`) |
 | 2.0.0 | Nightly 2026-11-18, `0b14f8a` |
 | 1.2.1 | Nightly 2026-11-13, `9f42064` |
 | 1.2.0 | Nightly 2026-11-13, `9f42064` |
