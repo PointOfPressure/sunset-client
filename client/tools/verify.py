@@ -3004,7 +3004,7 @@ def _():
     # off; B's switches B on again). Kill Aura's settings: a click on General's title shuts it (a click where Version's
     # 1.8 was changes nothing), another opens it (Auto disable's switch is back in its place); scrolled into
     # Targeting, that title is held at the settings' top, and a click on it there shuts Targeting and brings Rotations
-    # up under it (a click on Rotate, its first setting, takes it off Always). "Fold all" under the bind then shuts
+    # up under it (a click on Rotate, its first setting, takes it off Always). "Fold all" beside the search box then shuts
     # every section (a click where General's first setting was changes nothing) and, as "Open all", opens them.
     def click(x, y):
         ctl("click-at", str(round(x, 1)), str(round(y, 1)))
@@ -3060,12 +3060,12 @@ def _():
     wait(8)
     rx, rw = fx + DASH_SIDE + lw + 10, fw - DASH_SIDE - lw - 20
     end = rx + rw - 7
-    # Kill Aura's settings: the bind's card (20), "Fold all" (12), a gap (6), General's title (13) and its six rows of 14.
+    # Kill Aura's settings: the bind's card (20), a gap (6), General's title (13) and its six rows of 14.
     click(*spare)
-    click(rx + 30, top + 38 + 6)
-    click(end - 3, top + 51 + 4)
-    click(rx + 30, top + 38 + 6)
-    click(end - 7, top + 51 + 14 * 5 + 7)
+    click(rx + 30, top + 26 + 6)
+    click(end - 3, top + 39 + 4)
+    click(rx + 30, top + 26 + 6)
+    click(end - 7, top + 39 + 14 * 5 + 7)
     for _ in range(5):
         ctl("scroll-at", str(round(rx + 60)), str(round(top + 80)), "-1")
         wait(3)
@@ -3086,10 +3086,15 @@ def _():
         ctl("scroll-at", str(round(rx + 60)), str(round(top + 80)), "1")
         wait(3)
     wait(10)
-    click(end - 10, top + 20 + 6)
+    # "Fold all" (48 wide) is 8 after the search box in the header's middle (dashboard.rs fold_rect): the box starts 8 into
+    # the module list and is half the two columns wide, less where the button and the key hints (176) need the room.
+    cols = fw - DASH_SIDE
+    sw = min(math.floor(cols * 0.5), max(cols - 30 - 8 - 48 - 176, 110))
+    fold = (fx + DASH_SIDE + 8 + sw + 8 + 24, fy + 14)
+    click(*fold)
     wait(6)
-    click(end - 3, top + 51 + 14 + 10)
-    click(end - 10, top + 20 + 6)
+    click(end - 3, top + 39 + 14 + 10)
+    click(*fold)
     now = values()
     got["version"], got["auto disable"], got["rotate"] = now.get("Version", ""), now.get("Auto disable", ""), now.get("Rotate", "")
     got["preset"] = now.get("Preset", "")
