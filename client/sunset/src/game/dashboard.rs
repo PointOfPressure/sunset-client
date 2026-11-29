@@ -94,9 +94,9 @@ struct View {
     // Titles in the list, by their offset in it: Enabled's categories, each over its modules (a click turns to that
     // category: its page), and a search's "In settings" over the modules found by a setting, not by their name.
     heads: Vec<(f32, &'static str, Option<usize>)>,
-    // Where "Fold all" is in the settings (a module with two sections or more), and whether the description over
-    // them was cut short as last drawn.
-    fold_at: Option<f32>,
+    // "Fold all" shows beside the search box (a module with two sections or more), and whether the description over
+    // the settings was cut short as last drawn.
+    foldable: bool,
     cut: bool,
 }
 
@@ -116,7 +116,7 @@ static VIEW: Mutex<View> = Mutex::new(View {
     opened: None,
     folded: Vec::new(),
     heads: Vec::new(),
-    fold_at: None,
+    foldable: false,
     cut: false,
 });
 
@@ -171,9 +171,10 @@ const ENABLED: usize = CATEGORIES.len() + 1;
 const ENABLED_GAP: f32 = 5.0;
 // The reworked style's module list starts under one line (its title and count), higher than the settings do.
 const LIST_HEAD: f32 = 22.0;
-// The room kept for the key hints beside the search box, and the line "Fold all" takes over a module's sections.
+// The room kept for the key hints beside the search box, and for "Fold all" between them.
 const HINTS_W: f32 = 176.0;
-const FOLD_H: f32 = 12.0;
+const FOLD_W: f32 = 48.0;
+const FOLD_GAP: f32 = 8.0;
 // Above and below the columns, so a lit row stays clear of the panel's corners.
 const PAD: f32 = 8.0;
 const LIST_MIN: f32 = 150.0;
@@ -267,10 +268,21 @@ fn page_label(page: usize) -> &'static str {
 // The search box in the header: in the reworked style the same share of it at every scale.
 fn search_rect(s: &State) -> [f32; 4] {
     let (f, (list, pane)) = (frame(s), columns(s));
-    // (The reworked style: half the columns' width, less where the key hints beside it need the room.)
+    // (The reworked style: half the columns' width, less where "Fold all" and the key hints beside it need the room.)
     let both = list[2] + pane[2];
-    let w = if legacy() { (both - 2.0 * CARD_M).clamp(0.0, SEARCH_MAX) } else { (both * 0.5).floor().min((both - 30.0 - HINTS_W).max(110.0)) };
+    let w = if legacy() {
+        (both - 2.0 * CARD_M).clamp(0.0, SEARCH_MAX)
+    } else {
+        (both * 0.5).floor().min((both - 30.0 - FOLD_GAP - FOLD_W - HINTS_W).max(110.0))
+    };
     [list[0] + CARD_M, f[1] + (HEADER_H - SEARCH_H) / 2.0, w, SEARCH_H]
+}
+
+// "Fold all" (or "Open all") on the search box's row, after it: a module with two sections or more shuts them all
+// (what is left is a list of the sections, each a click from open), or opens them again.
+fn fold_rect(s: &State) -> [f32; 4] {
+    let r = search_rect(s);
+    [r[0] + r[2] + FOLD_GAP, r[1], FOLD_W, SEARCH_H]
 }
 
 // The cross at the search box's end.
@@ -290,8 +302,6 @@ fn about_rect(s: &State) -> [f32; 4] {
     let (pane, t) = (columns(s).1, toggle_rect(s));
     [pane[0] + CARD_M, pane[1] - band_h(), (t[0] - 8.0 - pane[0] - CARD_M).max(0.0), band_h()]
 }
-const FOLD_W: f32 = 70.0;
-
 // The chosen module's switch.
 fn toggle_rect(s: &State) -> [f32; 4] {
     let pane = columns(s).1;
@@ -416,7 +426,7 @@ pub(super) fn prepare(s: &State) {
             v.focus = true;
             smooth::jump(smooth::PANE);
         }
-        let View { listed, list, pane, chosen, cards, lined, focus, flash, folded, heads, fold_at, .. } = v;
+        let View { listed, list, pane, chosen, cards, lined, focus, flash, folded, heads, foldable, .. } = v;
         // The list is modules only: one a search found by a setting names it on its row (back), and its settings
         // open at that setting. Enabled's have their category's name over them (the wheel stops with it in view).
         list.rows.clear();
@@ -478,7 +488,7 @@ pub(super) fn prepare(s: &State) {
         cards.clear();
         lined.clear();
         let mut y = 0.0;
-        *fold_at = None;
+        *foldable = false;
         if let Some(i) = *chosen {
             let m = &s.modules[i];
             let (bind, settings): (Vec<usize>, Vec<usize>) =
@@ -494,14 +504,10 @@ pub(super) fn prepare(s: &State) {
             }
             y += CARD_PAD;
             cards.push(Card { top: 0.0, bottom: y, title: None, folded: false, count: 0 });
-            // Two sections or more: a line under the bind that shuts them all (what is left is a list of the sections,
-            // each a click from open), or opens them again.
+            // Two sections or more: "Fold all" beside the search box (fold_rect).
             let mut titles: Vec<&'static str> = settings.iter().filter_map(|&j| m.group_of(j)).collect();
             titles.dedup();
-            *fold_at = (!legacy() && titles.len() >= 2).then_some(y);
-            if fold_at.is_some() {
-                y += FOLD_H;
-            }
+            *foldable = !legacy() && titles.len() >= 2;
             let mut section: Option<Option<&'static str>> = None;
             // A card ends: a shut one just under its title.
             let end = |card: &mut Card, y: &mut f32| {
@@ -716,7 +722,7 @@ pub(super) fn hits(s: &State) -> Vec<([f32; 4], Hit)> {
             }
         });
         out.extend(pinned(s).map(|(k, r)| (r, Hit::Dash(Part::Section(k)))));
-        // Enabled's categories over their modules (a click turns to one), "Fold all" over a module's sections, the
+        // Enabled's categories over their modules (a click turns to one), "Fold all" beside the search box, the
         // shown module's name and description, and the mark for its row scrolled out of the list.
         let list = columns(s).0;
         let list_at = smooth::shown(smooth::DASHBOARD, list_scroll());
@@ -727,9 +733,8 @@ pub(super) fn hits(s: &State) -> Vec<([f32; 4], Hit)> {
                     out.extend(super::sunset::in_view(r, [list[1], list[1] + list[3]]).map(|r| (r, Hit::Dash(Part::Page(page)))));
                 }
             }
-            if let Some(y) = v.fold_at {
-                let r = [pane[0] + pane[2] - CARD_M - FOLD_W, pane[1] + y - at, FOLD_W, FOLD_H];
-                out.extend(super::sunset::in_view(r, [pane[1], pane[1] + pane[3]]).map(|r| (r, Hit::Dash(Part::FoldAll))));
+            if v.foldable {
+                out.push((fold_rect(s), Hit::Dash(Part::FoldAll)));
             }
         });
         if view(|v| v.chosen.is_some()) {
@@ -1094,6 +1099,16 @@ pub(super) fn back(s: &State, game: &Game<'_>, hover: Option<Hit>, px: f32, out:
     if !legacy() && !menu.search.is_empty() {
         super::sunset::cross(out, clear_rect(s), hover == Some(Hit::Dash(Part::Clear)));
     }
+    // "Fold all" after it, for a module with two sections or more ("Open all" once they are all shut).
+    let fold = view(|v| v.foldable.then(|| v.cards.iter().filter(|c| c.title.is_some()).all(|c| c.folded)));
+    if let Some(all) = fold {
+        let b = fold_rect(s);
+        let lit = hover == Some(Hit::Dash(Part::FoldAll));
+        out.push(Shape::Round(b, radius, pal().dash_control));
+        let text = if all { "Open all" } else { "Fold all" };
+        let x = (b[0] + (b[2] - game.sunset_text_width(text)) / 2.0).round();
+        out.push(Shape::Text(text.to_owned(), [x, b[1] + text_y(b[3])], if lit { 0xD4D4D8 } else { MUTED }));
+    }
     // What the clicks and keys do: on a strip over the window as over the panels, where the screen has the room
     // above it; else beside the search box, as many of the hints (the first matter most) as fit there whole. The
     // reworked style keeps them in the header at every scale; "Enter" only while a search lists something, and while a
@@ -1129,7 +1144,8 @@ pub(super) fn back(s: &State, game: &Game<'_>, hover: Option<Hit>, px: f32, out:
         out.push(Shape::Round(strip, radius, pal().dash_surface));
         out.push(Shape::Text(hint, [strip[0] + 6.0, strip[1] + text_y(12.0)], 0xB4B4B4));
     } else {
-        let (from, to) = (r[0] + r[2] + 10.0, f[0] + f[2] - 12.0);
+        let from = if fold.is_some() { fold_rect(s)[0] + FOLD_W } else { r[0] + r[2] } + 10.0;
+        let to = f[0] + f[2] - 12.0;
         let parts: Vec<&str> = hint.split("   ").collect();
         // The reworked style keeps the last hint (how to close or cancel) when the middle ones have to go.
         let shown = (1..=parts.len())
@@ -1393,14 +1409,6 @@ pub(super) fn back(s: &State, game: &Game<'_>, hover: Option<Hit>, px: f32, out:
                     out.push(Shape::Fill([pane[0] + CARD_M, pane[1] + off - pane_at + 2.0, 2.0, row_hh() - 4.0], 0xFF00_0000 | accent()));
                 }
             }
-        }
-        // "Fold all" over a module's sections ("Open all" once they are all shut).
-        if let Some(y) = v.fold_at {
-            let all = v.cards.iter().filter(|c| c.title.is_some()).all(|c| c.folded);
-            let text = if all { "Open all" } else { "Fold all" };
-            let colour = if glow_in(v, Hit::Dash(Part::FoldAll)) > 0 { 0xD4D4D8 } else { MUTED };
-            let x = pane[0] + pane[2] - CARD_M - CARD_IN - super::sunset::RIGHT_PAD - game.sunset_text_width(text);
-            out.push(Shape::Text(text.to_owned(), [x, pane[1] + y - pane_at + 3.0], colour));
         }
         // A module with nothing but its bind says so under it.
         if !legacy() && v.chosen.is_some() && v.cards.len() == 1 {
