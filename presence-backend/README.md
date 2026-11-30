@@ -23,6 +23,24 @@ No D1, no KV: nothing needs them.
   add `Authorization: Bearer <key>`. Every 2 min (developers 1 min).
 - `POST /v1/p/leave` `{room, token}` when presence is turned off or you leave the server.
 
+## Dashboard analytics
+
+The 7-, 14- and 30-day views compare complete UTC calendar days with the preceding period of equal length.
+The 90-day view shows retained history. Today is shown separately. Days without observations remain gaps,
+and a comparison requires pings on every day of both periods. This indicates day-level coverage only.
+
+- **Daily actives** come from first-ping flags. The period average uses observed days. Weekly and monthly
+  actives use their own flags, so repeated activity across days does not add to those counts.
+- **First-reported installs** count first-ever ping flags. This measures reporting installs and can be affected by
+  reinstalls, delayed adoption of analytics and local state resets.
+- **Peak 10-minute pings** is the busiest completed bucket. **Total pings** is all ping traffic in the period.
+- **Version and platform shares** use daily first pings as the denominator. An install can contribute
+  on multiple days. Changes are in percentage points against the prior period.
+
+Analytics Engine sampling is accounted for with sample weights. Refresh reloads the latest available
+snapshot, which may be cached for five minutes. The dashboard bundles the Latin variable
+[Inter](https://rsms.me/inter/) web font from Google Fonts under the [SIL Open Font License](dash/public/inter-OFL.txt).
+
 ## Same-server check
 
 A developer is shown a player only if (1) both have a session in the same room, (2) the player's own client found the
@@ -82,6 +100,6 @@ requests, 190 Durable Object requests (about 100 SQLite rows written) and 180 An
 Paid prices used: Workers $5/month with 10M requests (+$0.30/M) and 30M CPU ms; Durable Objects 1M requests (+$0.15/M),
 400k GB-s, 50M rows written (+$1/M); Analytics Engine 10M points (+$0.25/M; not billed yet) and 1M queries. A beat
 writes its session row only when the answer changed or half its time is gone, so rows written stay under the included
-50M even at 100k installs with everyone on presence. The dashboard is cached for 5 minutes (6 queries per refresh) and
+50M even at 100k installs with everyone on presence. The dashboard is cached for 5 minutes (five queries per cache miss) and
 costs nothing measurable. Everyone opting in to presence would add about $34 at 100k installs (requests and DO
 requests).
