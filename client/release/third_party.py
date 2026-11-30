@@ -4,7 +4,7 @@
     third_party.py OUT TITLE ABOUT_JSON [--own DIR]... [--text TITLE FILE]... [--html TITLE FILE]... [--flags FILE]
 
 --own DIR    path crates under DIR are the work itself (Horizon's or Sunset's own crates), listed but not as third party;
-             DIR/third_party/ stays third party
+             DIR/third_party/ and DIR/vendor/ (copies of third-party crates) stay third party
 --text/--html  extra sections appended verbatim (fonts, the Rust standard library's notices); HTML is reduced to text
 --flags FILE   also write the flags there (they always go to stderr)
 
@@ -70,7 +70,7 @@ def main():
 
     def is_own(pkg):
         mp = os.path.realpath(pkg["manifest_path"])
-        return any(mp.startswith(o) and not mp.startswith(o + "third_party" + os.sep) for o in own)
+        return any(mp.startswith(o) and not mp.startswith((o + "third_party" + os.sep, o + "vendor" + os.sep)) for o in own)
 
     chosen = {}  # crate id -> licence ids cargo-about picked (several for AND)
     for lic in d["licenses"]:

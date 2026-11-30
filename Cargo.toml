@@ -7,7 +7,7 @@
 [workspace]
 resolver = "3"
 members = ["launcher"]
-exclude = ["client/baritone-engine", "client/sunset"]
+exclude = ["client/baritone-engine", "client/sunset", "launcher/vendor/gpui-fast-windows"]
 
 [workspace.package]
 edition = "2024"
@@ -23,9 +23,15 @@ panic = "abort"
 strip = true
 
 # Windows builds made on Linux: gpui's renderer compiles its HLSL shaders with fxc.exe at build time only on a Windows
-# host, and otherwise (with debug assertions) at run time through d3dcompiler_47.dll, which Windows 10+ has.
+# host, and otherwise (with debug assertions) at run time through d3dcompiler_47.dll, which Windows 10+ has. Upstream
+# 0.1.17 read that source from the build machine's disk (2.1.1 opened only on vs.'s PC); the vendored copy below embeds
+# it in the program (launcher/vendor/README.md).
 [profile.release-cross]
 inherits = "release"
 
 [profile.release-cross.package.gpui-fast-windows]
 debug-assertions = true
+
+# gpui-fast-windows 0.1.17 with run-time shader compilation from source embedded in the program (see above).
+[patch.crates-io]
+gpui-fast-windows = { path = "launcher/vendor/gpui-fast-windows" }
