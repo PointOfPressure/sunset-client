@@ -423,9 +423,9 @@ Modules marked *experimental* below are new strategies that haven't been proven 
 Sunset Presence has two switches, both on by default. Find it in Options > Mods > Sunset > Client, or with `.pages`.
 Turning the module off sends nothing.
 
-- **Anonymous analytics:** every 10 minutes in a world, the Sunset version, your OS family, and whether this is your
-  first launch today, this week, this month and ever. No ID, account, name, server, IP-derived data, hardware or
-  settings.
+- **Anonymous analytics:** once per UTC day when the Sunset client starts, and about every 10 minutes in a world,
+  Sunset sends its version, your OS family and first-report flags. Launches and in-world pings keep separate dates
+  locally. The reports contain no ID, account, name, server, IP-derived data, hardware or settings.
 - **Share in-game presence:** while you are on a server, your player UUID and a SHA-256 of the server's address, so a
   Sunset developer on the same server sees a sun by your name in their tab list. It is deleted when you leave.
 
@@ -605,5 +605,7 @@ theirs. Your rights to change, rebuild and replace them are in [client/docs/bari
 <summary>Font credits</summary>
 
 The menu and HUD fonts are [Sora](https://github.com/sora-xor/sora-font), [Inter](https://rsms.me/inter/), [Poppins](https://github.com/itfoundry/Poppins), [Outfit](https://github.com/Outfitio/Outfit-Fonts), [Manrope](https://github.com/googlefonts/manrope), [Geist](https://github.com/vercel/geist-font), [Montserrat](https://github.com/JulietaUla/Montserrat), [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans), [Lexend](https://github.com/googlefonts/lexend), [Rubik](https://github.com/googlefonts/rubik), [Space Grotesk](https://github.com/floriankarsten/space-grotesk), [Red Hat Display](https://github.com/RedHatOfficial/RedHatFont), [Comfortaa](https://github.com/alexeiva/comfortaa), [Quicksand](https://github.com/andrew-paglinawan/QuicksandFamily), [Nunito](https://github.com/googlefonts/nunito) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (all SIL Open Font License 1.1, the licences are in `assets/licenses/`), cut down to the characters Sunset draws (`assets/*.ttf`, made by `tools/font.py`). Sora is the default; choose with **HUD > Font** (*Minecraft* is the game's own).
+
+The Presence dashboard uses [Inter](https://rsms.me/inter/) from Google Fonts, with its [SIL Open Font License](presence-backend/dash/public/inter-OFL.txt) bundled with the web font.
 
 </details>
