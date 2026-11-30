@@ -200,3 +200,13 @@ footer strong { color: var(--text); font-weight: 600; }
   .plot svg { height: 190px; }
   .mix-layout { grid-template-columns: 1fr; }
 }
+
+.bars { margin-top: 10px; }
+.bars svg { width: 100%; height: 170px; display: block; }
+.bars text { fill: var(--muted); font-size: 11px; }
+.bars .gridline { stroke: var(--line); }
+.bars .bar { fill: color-mix(in srgb, var(--accent) 55%, var(--panel)); }
+.bars .bar.peak { fill: var(--accent); }
+.bars .bar:hover { fill: var(--text); }
+.checks { margin: 8px 0; padding-left: 18px; display: grid; gap: 3px; font-size: .84rem; }
+#check-warning { margin-bottom: 12px; font-size: .86rem; }

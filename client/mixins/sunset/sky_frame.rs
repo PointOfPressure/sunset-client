@@ -7,7 +7,6 @@ fn sunset_sky_frame(game: &mut crate::game::Game<'_>) {
     crate::game::sunset_baritone::maintain(game);
     if !horizon_protocol::connection::sunset_lifecycle::RUNTIME.running() { return; }
 
-    crate::game::sunset_presence::launch(game);
     crate::game::sunset_gui_move::frame(game);
     crate::game::sunset_antibot::frame(game);
     crate::game::sunset_autoclicker::frame(game);

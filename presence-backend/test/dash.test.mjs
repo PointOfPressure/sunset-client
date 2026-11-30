@@ -93,7 +93,7 @@ test("gaps preserve UTC positions and distinguish missing observations from zero
 
   const noPings = summarise(empty, asOf);
   assert.deepEqual(noPings.weekly, []);
-  assert.deepEqual(noPings.launches.monthly, []);
+  assert.deepEqual(noPings.monthly, []);
   assert.equal(noPings.latestPingAt, null);
   assert.equal(noPings.recent.pings10m, 0);
   assert.equal(noPings.windows[7].current.pings, null);
@@ -117,43 +117,34 @@ test("version shares use the full weighted totals and retain the tail across bot
   assert.equal(summarise({ ...empty, versions: truncated }, asOf).windows[7].versions, null);
 });
 
-test("launch reports have their own dates, calendars and version mix", () => {
-  const s = summarise({
-    ...empty,
-    recent: [{ ten: 3, hour: 11, latest: sec(asOf - 120_000) }],
-    daily: [
-      dayRow(today - DAY, 18, 2, { stream: "ping" }),
-      dayRow(today - DAY, 9, 0, { stream: "launch", pings: 9, week: 7, month: 4 }),
-      dayRow(today, 6, 0, { stream: "launch", pings: 6, week: 6, month: 2, latest: sec(asOf - 60_000) }),
-    ],
-    versions: [
-      { stream: "ping", category: "2.0.0", current7: 18 },
-      { stream: "launch", category: "2.1.1", current7: 9 },
-    ],
-  }, asOf);
-  assert.equal(s.recent.pings10m, 3);
-  assert.equal(s.today.active, null);
-  assert.equal(s.windows[7].current.pings, 100);
-  assert.equal(s.windows[7].current.averageActive, 18);
-  assert.equal(s.latestPingAt, "2026-11-16T15:23:00.000Z");
-  assert.equal(s.windows[7].versions.items[0].category, "2.0.0");
-  assert.equal(s.launches.latestAt, "2026-11-16T15:24:00.000Z");
-  assert.equal(s.launches.today.active, 6);
-  assert.equal(s.launches.weekly[0].active, 6);
-  assert.equal(s.launches.monthly[0].active, 6);
-  assert.equal(s.launches.windows[7].current.averageActive, 9);
-  assert.equal(s.launches.windows[7].current.points.at(-2).active, null);
-  assert.equal(s.launches.windows[7].versions.items[0].category, "2.1.1");
-  assert.equal(s.launches.windows[7].comparable, false);
+test("every query reads in-world pings only, as released clients send them", () => {
+  for (const [name, sql] of Object.entries(queries(asOf))) {
+    assert.match(sql, /blob1 IN \('start', 'beat'\)/, name);
+  }
+});
 
-  const legacy = summarise({ ...empty, daily: [dayRow(today - DAY, 18, 2)] }, asOf);
-  assert.equal(legacy.launches.latestAt, null);
-  assert.equal(legacy.launches.windows[7].current.averageActive, null);
-  assert.equal(legacy.windows[7].current.averageActive, 18);
+test("online by hour averages completed 10-minute buckets over the days with pings", () => {
+  const daily = [dayRow(today - 2 * DAY, 4, 0), dayRow(today - DAY, 6, 0)];
+  const slots = [
+    slot("2026-11-14T19:00:00Z", 3), slot("2026-11-14T19:10:00Z", 5),
+    slot("2026-11-15T19:50:00Z", 4), slot("2026-11-15T03:00:00Z", 6),
+    slot("2026-11-16T19:00:00Z", 99),
+  ];
+  const s = summarise({ ...empty, daily, slots }, asOf);
+  const { hours } = s.windows[7];
+  assert.equal(hours.length, 24);
+  // 12 pings in the 19:00 hour over 2 days of 6 buckets each; today's bucket is outside the window.
+  assert.equal(hours[19], 1);
+  assert.equal(hours[3], 0.5);
+  assert.equal(hours[0], 0);
+  assert.equal(s.windows[7].current.userDays, 10);
+  assert.equal(summarise(empty, asOf).windows[7].hours, null);
+  assert.equal(summarise({ ...empty, daily, slots: null }, asOf).windows[7].hours, null);
+});
 
-  assert.match(queries(asOf).recent, /blob1 IN \('start', 'beat'\)/);
-  assert.match(queries(asOf).slots, /blob1 IN \('start', 'beat'\)/);
-  assert.match(queries(asOf).daily, /GROUP BY stream, bucket/);
+test("sampling is reported when Analytics Engine weighted any point", () => {
+  assert.equal(summarise({ ...empty, daily: [dayRow(today - DAY, 4, 0, { sampling: "1" })] }, asOf).sampled, false);
+  assert.equal(summarise({ ...empty, daily: [dayRow(today - DAY, 4, 0, { sampling: "4" })] }, asOf).sampled, true);
 });
 
 test("stats route authenticates before reading the cache and keeps cached JSON private", async (t) => {

@@ -52,7 +52,7 @@ async function checkIngest(env) {
 
 async function stats(env, ctx) {
   const cache = caches.default;
-  const key = new Request("https://sunset-presence-dash.cache/stats/v3");
+  const key = new Request("https://sunset-presence-dash.cache/stats/v4");
   const hit = await cache.match(key);
   const headers = { "content-type": "application/json", "cache-control": "private, no-cache" };
   if (hit) return new Response(hit.body, { headers });

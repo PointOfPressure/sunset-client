@@ -1,10 +1,15 @@
-// Aggregate launch reports and in-world pings using one UTC snapshot boundary.
+// Aggregate in-world pings (`start` and `beat`) using one UTC snapshot boundary.
+//
+// What released clients send: a ping when they join a world and every 10 minutes while in one, with flags for the
+// first ping of the UTC day (double2), ISO week (double3), month (double4) and ever (double5). So summing a flag
+// counts unique installations in that period, and one 10-minute bucket of pings approximates players in-world at once.
 const MINUTE = 60_000;
 const SLOT = 10 * MINUTE;
 const DAY = 24 * 60 * MINUTE;
 const RETENTION = 90 * DAY;
 const RANGES = [7, 14, 30, 90];
 const MIX_LIMIT = 501;
+const PINGS = "blob1 IN ('start', 'beat')";
 
 const dateKey = (ms) => new Date(ms).toISOString().slice(0, 10);
 const instant = (seconds) => new Date(Number(seconds) * 1000).toISOString();
@@ -21,27 +26,26 @@ function windowSql(from, to) {
 export function queries(asOf) {
   const today = startOf(asOf, DAY);
   const oldest = Math.ceil((asOf - RETENTION) / DAY) * DAY;
-  const stream = "if(blob1 = 'launch', 'launch', 'ping') AS stream";
-  const pingsOnly = "blob1 IN ('start', 'beat')";
   const mix = (column) => {
     const sums = RANGES.flatMap((days) => [
       [today - days * DAY, today, `current${days}`],
       ...(days < 90 ? [[today - 2 * days * DAY, today - days * DAY, `previous${days}`]] : []),
     ]).map(([from, to, name]) => `SUM(if(${windowSql(from, to)}, _sample_interval * double2, 0)) AS ${name}`);
-    return `SELECT ${stream}, ${column} AS category, ${sums.join(", ")} FROM sunset_analytics ` +
-      `WHERE ${windowSql(oldest, today)} AND double2 = 1 GROUP BY stream, category LIMIT ${MIX_LIMIT}`;
+    return `SELECT ${column} AS category, ${sums.join(", ")} FROM sunset_analytics ` +
+      `WHERE ${windowSql(oldest, today)} AND ${PINGS} AND double2 = 1 GROUP BY category LIMIT ${MIX_LIMIT}`;
   };
   return {
     recent: `SELECT SUM(if(timestamp >= ${sqlDate(asOf - SLOT)}, _sample_interval, 0)) AS ten, ` +
       `SUM(_sample_interval) AS hour, MAX(toUnixTimestamp(timestamp)) AS latest FROM sunset_analytics ` +
-      `WHERE ${windowSql(asOf - 60 * MINUTE, asOf)} AND ${pingsOnly}`,
-    daily: `SELECT ${stream}, toUnixTimestamp(toStartOfInterval(timestamp, INTERVAL '1' DAY)) AS bucket, ` +
+      `WHERE ${windowSql(asOf - 60 * MINUTE, asOf)} AND ${PINGS}`,
+    daily: "SELECT toUnixTimestamp(toStartOfInterval(timestamp, INTERVAL '1' DAY)) AS bucket, " +
       "SUM(_sample_interval) AS pings, SUM(_sample_interval * double2) AS active, " +
       "SUM(_sample_interval * double3) AS week, SUM(_sample_interval * double4) AS month, " +
-      "SUM(_sample_interval * double5) AS first, MAX(toUnixTimestamp(timestamp)) AS latest " +
-      `FROM sunset_analytics WHERE ${windowSql(oldest, asOf)} GROUP BY stream, bucket`,
+      "SUM(_sample_interval * double5) AS first, MAX(toUnixTimestamp(timestamp)) AS latest, " +
+      "MAX(_sample_interval) AS sampling " +
+      `FROM sunset_analytics WHERE ${windowSql(oldest, asOf)} AND ${PINGS} GROUP BY bucket`,
     slots: "SELECT toUnixTimestamp(toStartOfInterval(timestamp, INTERVAL '10' MINUTE)) AS bucket, SUM(_sample_interval) AS pings " +
-      `FROM sunset_analytics WHERE ${windowSql(Math.ceil((asOf - RETENTION) / SLOT) * SLOT, startOf(asOf, SLOT))} AND ${pingsOnly} GROUP BY bucket`,
+      `FROM sunset_analytics WHERE ${windowSql(Math.ceil((asOf - RETENTION) / SLOT) * SLOT, startOf(asOf, SLOT))} AND ${PINGS} GROUP BY bucket`,
     versions: mix("blob2"),
     platforms: mix("blob3"),
   };
@@ -57,14 +61,16 @@ function highest(peaks) {
 
 function period(points) {
   const observed = points.filter((point) => point.pings !== null);
+  const sum = (field) => observed.length ? observed.reduce((total, point) => total + point[field], 0) : null;
   return {
     from: points[0].day,
     through: points.at(-1).day,
     observedDays: observed.length,
     peakDays: points.filter((point) => point.peak !== null).length,
-    averageActive: observed.length ? observed.reduce((sum, point) => sum + point.active, 0) / observed.length : null,
-    firstReports: observed.length ? observed.reduce((sum, point) => sum + point.first, 0) : null,
-    pings: observed.length ? observed.reduce((sum, point) => sum + point.pings, 0) : null,
+    averageActive: observed.length ? sum("active") / observed.length : null,
+    userDays: sum("active"),
+    firstReports: sum("first"),
+    pings: sum("pings"),
     peak: highest(points.map((point) => point.peak)),
     points,
   };
@@ -96,7 +102,7 @@ function distribution(rows, days, comparable) {
   return { total, items };
 }
 
-// Calendar periods start at the first observed day, so retention before a stream existed
+// Calendar periods start at the first observed day, so retention before data existed
 // doesn't show up as a column of empty weeks.
 function calendarTotals(days, oldest, today, start, next, field) {
   const periods = [];
@@ -131,59 +137,26 @@ const firstOfMonth = (day, offset = 0) => {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1);
 };
 
-function windowsFor(today, point, summarize, versions, platforms) {
-  return Object.fromEntries(RANGES.map((days) => {
-    const current = summarize(Array.from({ length: days }, (_, i) => point(today - (days - i) * DAY)));
-    const previous = days === 90 ? null : summarize(Array.from({ length: days }, (_, i) => point(today - (2 * days - i) * DAY)));
-    const comparable = current.observedDays === days && previous?.observedDays === days;
-    return [days, {
-      current,
-      previous,
-      comparable,
-      peakComparable: comparable && current.peakDays === days && previous.peakDays === days,
-      versions: distribution(versions, days, comparable),
-      platforms: distribution(platforms, days, comparable),
-    }];
-  }));
-}
-
-function launchPeriod(points) {
-  const observed = points.filter((point) => point.active !== null);
-  const total = observed.reduce((sum, point) => sum + point.active, 0);
-  return {
-    from: points[0].day,
-    through: points.at(-1).day,
-    observedDays: observed.length,
-    averageActive: observed.length ? total / observed.length : null,
-    points,
-  };
-}
-
-function launchSummary(rows, versions, platforms, oldest, today) {
-  const days = new Map(rows.map((row) => [Number(row.bucket) * 1000, row]));
-  const latest = Math.max(0, ...rows.map((row) => count(row.latest)));
-  const point = (ms) => ({ day: dateKey(ms), active: days.has(ms) ? count(days.get(ms).active) : null });
-  return {
-    latestAt: latest ? instant(latest) : null,
-    today: point(today),
-    weekly: calendarTotals(days, oldest, today, monday, (from) => from + 7 * DAY, "week"),
-    monthly: calendarTotals(days, oldest, today, firstOfMonth, (from) => firstOfMonth(from, 1), "month"),
-    windows: windowsFor(today, point, launchPeriod, versions, platforms),
-  };
+// Average pings per completed 10-minute bucket for each UTC hour, over the days of a window that have reports.
+// A bucket's pings approximate players in-world at once, so this is the typical online count by hour.
+function hourly(slots, from, to, observedDays) {
+  if (!slots || !observedDays) return null;
+  const sums = new Array(24).fill(0);
+  for (const [ms, pings] of slots) {
+    if (ms >= from && ms < to) sums[new Date(ms).getUTCHours()] += pings;
+  }
+  return sums.map((sum) => sum / (observedDays * 6));
 }
 
 export function summarise({ recent, daily, slots, versions, platforms }, asOf) {
   const today = startOf(asOf, DAY);
   const oldest = Math.ceil((asOf - RETENTION) / DAY) * DAY;
-  const isLaunch = (row) => row.stream === "launch";
-  const streamMix = (rows, launch) => rows && rows.length < MIX_LIMIT ? rows.filter((row) => isLaunch(row) === launch) : null;
-  const pingRows = daily.filter((row) => !isLaunch(row));
-  const dayRows = new Map(pingRows.map((row) => [Number(row.bucket) * 1000, row]));
+  const dayRows = new Map(daily.map((row) => [Number(row.bucket) * 1000, row]));
+  const slotList = slots ? slots.map((row) => [Number(row.bucket) * 1000, count(row.pings)]) : null;
   const peakByDay = new Map();
   const recentPeaks = { last24h: null, last7d: null, last90d: null };
-  for (const row of slots ?? []) {
-    const ms = Number(row.bucket) * 1000;
-    const peak = { at: instant(row.bucket), pings: count(row.pings) };
+  for (const [ms, pings] of slotList ?? []) {
+    const peak = { at: new Date(ms).toISOString(), pings };
     const day = startOf(ms, DAY);
     peakByDay.set(day, highest([peakByDay.get(day), peak]));
     recentPeaks.last90d = highest([recentPeaks.last90d, peak]);
@@ -191,20 +164,38 @@ export function summarise({ recent, daily, slots, versions, platforms }, asOf) {
     if (ms >= asOf - DAY) recentPeaks.last24h = highest([recentPeaks.last24h, peak]);
   }
 
-  const latest = Math.max(count(recent[0]?.latest), ...pingRows.map((row) => count(row.latest)));
+  const latest = Math.max(count(recent[0]?.latest), ...daily.map((row) => count(row.latest)));
   const dayPoint = (ms) => {
     const row = dayRows.get(ms);
     return {
       day: dateKey(ms),
       pings: row ? count(row.pings) : null,
       active: row ? count(row.active) : null,
+      week: row ? count(row.week) : null,
       first: row ? count(row.first) : null,
       peak: peakByDay.get(ms) ?? null,
     };
   };
+  const mixOk = (rows) => rows && rows.length < MIX_LIMIT ? rows : null;
+  const windows = Object.fromEntries(RANGES.map((days) => {
+    const current = period(Array.from({ length: days }, (_, i) => dayPoint(today - (days - i) * DAY)));
+    const previous = days === 90 ? null : period(Array.from({ length: days }, (_, i) => dayPoint(today - (2 * days - i) * DAY)));
+    const comparable = current.observedDays === days && previous?.observedDays === days;
+    return [days, {
+      current,
+      previous,
+      comparable,
+      peakComparable: comparable && current.peakDays === days && previous.peakDays === days,
+      hours: hourly(slotList, today - days * DAY, today, current.observedDays),
+      versions: distribution(mixOk(versions), days, comparable),
+      platforms: distribution(mixOk(platforms), days, comparable),
+    }];
+  }));
   return {
     at: new Date(asOf).toISOString(),
     latestPingAt: latest ? instant(latest) : null,
+    // Analytics Engine stores every point at low volume; a sample interval above 1 means counts are estimates.
+    sampled: daily.some((row) => count(row.sampling) > 1),
     recent: {
       pings10m: count(recent[0]?.ten),
       pings1h: count(recent[0]?.hour),
@@ -213,7 +204,6 @@ export function summarise({ recent, daily, slots, versions, platforms }, asOf) {
     today: dayPoint(today),
     weekly: calendarTotals(dayRows, oldest, today, monday, (from) => from + 7 * DAY, "week"),
     monthly: calendarTotals(dayRows, oldest, today, firstOfMonth, (from) => firstOfMonth(from, 1), "month"),
-    windows: windowsFor(today, dayPoint, period, streamMix(versions, false), streamMix(platforms, false)),
-    launches: launchSummary(daily.filter(isLaunch), streamMix(versions, true), streamMix(platforms, true), oldest, today),
+    windows,
   };
 }
