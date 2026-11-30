@@ -3,9 +3,9 @@
 // module's, in Options > Mods > Sunset > Client > Sunset Presence (it is menu-only: not in the ClickGUI); the module
 // off sends nothing at all. The backend is presence-backend/ (Cloudflare Workers).
 //
-// Anonymous analytics: a launch report on the first client start per UTC day, and a ping every 10 minutes in a world.
-// Both carry the Sunset version, OS family and first-report flags. Their calendars are kept in separate local files.
-// Neither stream includes an installation ID.
+// Anonymous analytics: every 10 minutes while in a world, one ping of the Sunset version, the OS family and four flags:
+// whether it is this install's first ping today, this ISO week, this month and ever (the dates are kept in a local file,
+// never sent). No ID of any kind: the dashboard counts actives by summing the flags and instances by counting pings.
 //
 // Share in-game presence (on by default): on a server (not single player), a session in that server's room: a SHA-256
 // of its address, your player UUID and a short-lived token from the backend. Developers in the room are sent to your
@@ -32,24 +32,25 @@ use std::time::{Duration, Instant};
 pub(super) const NAME: &str = "Sunset Presence";
 const BASE: &str = "https://sunset-presence.s4yerh4rris0n.workers.dev";
 const ANALYTICS_EVERY: Duration = Duration::from_secs(600);
-// The worker only uses a recent game snapshot for in-world pings and same-server presence.
+// The game thread's snapshot older than this (no world: the title screen, a loading screen) means nothing is wanted.
 const STALE: Duration = Duration::from_secs(5);
-// Show the updated notice once before collecting launch or in-world telemetry.
-const NOTICE_KEY: &str = "presence-notice-3";
+// Shown once, before anything is sent. NOTICE_KEY_1 is the notice of 1.2.1 (analytics only): an install that saw it is
+// told again only when it shares its presence.
+const NOTICE_KEY: &str = "presence-notice-2";
+const NOTICE_KEY_1: &str = "presence-notice";
 const KEY_FILE: &str = "presence-dev-key";
 const SEEN_FILE: &str = "analytics-seen";
-const LAUNCH_FILE: &str = "analytics-launched";
 const ROSTER_MAX: usize = 500;
-pub(super) const NOTICE: &str = "Sunset sends anonymous launch and play stats. Server sharing sends your UUID and a server hash. \
-    Off: Options > Mods > Sunset > Client > Sunset Presence.";
+pub(super) const NOTICE: &str = "By default Sunset sends anonymous stats, and your UUID and a server hash so Sunset devs \
+    there see you. Off: Options > Mods > Sunset > Client > Sunset Presence.";
 
 pub(super) fn defaults() -> Vec<Module> {
     vec![
         Module::new(
             NAME,
             Category::Client,
-            "Anonymous analytics: on the first launch each UTC day and every 10 minutes in a world, Sunset sends its version, \
-             your OS family and first-report flags. No ID, name or server. Share in-game presence: on a \
+            "Anonymous analytics: every 10 minutes in a world, the Sunset version, your OS and whether it is today's, this \
+             week's or this month's first launch. No ID, name or server. Share in-game presence (on by default): on a \
              server, your player UUID and a hash of the server's address, so Sunset developers on that server see a sun \
              by your name in the tab list. Off: nothing is sent. Here: Options > Mods > Sunset > Client > Sunset Presence.",
         )
@@ -69,7 +70,6 @@ struct Room {
 
 #[derive(Default)]
 struct Shared {
-    launch: bool,
     analytics: bool,
     room: Option<Room>,
     // When the game thread last handed over its snapshot.
@@ -85,7 +85,6 @@ struct Shared {
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 static WAKE: Condvar = Condvar::new();
-static LAUNCH_CHECKED: AtomicBool = AtomicBool::new(false);
 static NOTICE_DONE: AtomicBool = AtomicBool::new(false);
 // The server last joined and its room key, so the address is hashed and the key file read once per server.
 static ROOM_CACHE: Mutex<Option<(String, String, Option<String>)>> = Mutex::new(None);
@@ -133,44 +132,7 @@ fn answer(nonce: &str, challenges: &[String], roster: &[u128]) -> Vec<String> {
     challenges.iter().filter(|c| mine.contains(*c)).cloned().collect()
 }
 
-fn show_notice(game: &mut Game<'_>) {
-    if !NOTICE_DONE.swap(true, Relaxed) && game.native_setting(ID, NOTICE_KEY).is_none() {
-        super::sunset_toast::push_notice(NOTICE);
-        game.native_set_setting(ID, NOTICE_KEY, "1");
-    }
-}
-
-// The first client frame also runs on the title screen, before joining a world.
-pub(super) fn launch(game: &mut Game<'_>) {
-    if !game.sunset_window() || LAUNCH_CHECKED.swap(true, Relaxed) || !game.native_on(ID) || base().is_none() {
-        return;
-    }
-    super::sunset::ensure_loaded(game);
-    let enabled = with(|s| s.module(NAME).is_some_and(|m| m.on && m.b("Anonymous analytics")));
-    if enabled {
-        show_notice(game);
-        let data = game.native_data_dir(ID);
-        shared(|s| {
-            s.data = data;
-            s.launch = true;
-        });
-        wake_worker();
-    }
-}
-
-fn wake_worker() {
-    let start = shared(|s| {
-        let start = !s.started;
-        s.started = true;
-        start
-    });
-    if start && std::thread::Builder::new().name("sunset-presence".into()).spawn(worker).is_err() {
-        shared(|s| s.started = false);
-    }
-    WAKE.notify_all();
-}
-
-// Once a second from the game's tick.
+// Once a second from the game's tick, in a world.
 pub(super) fn tick(game: &mut Game<'_>) {
     if game.ticks % 20 != 0 {
         return;
@@ -178,11 +140,16 @@ pub(super) fn tick(game: &mut Game<'_>) {
     let (on, analytics, presence) =
         with(|s| s.module(NAME).map_or((false, false, false), |m| (m.on, m.b("Anonymous analytics"), m.b("Share in-game presence"))));
     let analytics = on && analytics;
-    let network = base().is_some() && game.native_on(ID);
-    let analytics = analytics && network && game.player.is_some();
-    if network && (analytics || on && presence && game.player.is_some()) {
-        show_notice(game);
+    // The one first-launch notice, before anything is sent.
+    if (analytics || on && presence) && !NOTICE_DONE.load(Relaxed) {
+        NOTICE_DONE.store(true, Relaxed);
+        if game.native_setting(ID, NOTICE_KEY).is_none() && (presence || game.native_setting(ID, NOTICE_KEY_1).is_none()) {
+            super::sunset_toast::push_notice(NOTICE);
+            game.native_set_setting(ID, NOTICE_KEY, "1");
+        }
     }
+    let network = base().is_some();
+    let analytics = analytics && network;
     let room = if on && presence && network {
         room_of(game)
     } else {
@@ -203,11 +170,12 @@ pub(super) fn tick(game: &mut Game<'_>) {
         if s.room.is_none() {
             s.shown = None;
         }
-        let start = (s.launch || analytics || s.room.is_some()) && !s.started;
+        let start = (analytics || s.room.is_some()) && !s.started;
+        s.started |= start;
         (s.roster_wanted, s.shown.clone(), changed, start)
     });
     if start {
-        wake_worker();
+        let _ = std::thread::Builder::new().name("sunset-presence".into()).spawn(worker);
     } else if changed {
         WAKE.notify_all();
     }
@@ -297,12 +265,6 @@ fn worker() {
     let mut started = false;
     let mut dev_rejected = false;
     loop {
-        let launch = shared(|s| std::mem::take(&mut s.launch).then(|| s.data.clone()));
-        if let Some(data) = launch
-            && running() && report_launch(&agent, &data).is_err()
-        {
-            log_line("launch analytics failed");
-        }
         let (analytics, room, data, roster) = shared(|s| {
             let fresh = s.at.is_some_and(|t| t.elapsed() < STALE) && running();
             (fresh && s.analytics, if fresh { s.room.clone() } else { None }, s.data.clone(), s.roster.take())
@@ -491,31 +453,12 @@ fn flags(kept: Option<&str>, today: &[String; 3]) -> u8 {
     (0..3).filter(|&i| old.get(i) != Some(&today[i].as_str())).fold(0, |f, i| f | 1 << i)
 }
 
-fn utc_periods() -> [String; 3] {
+fn ping(agent: &ureq::Agent, data: &std::path::Path, event: &str) -> Result<(), ()> {
     let now = chrono::Utc::now();
-    [now.format("%Y-%m-%d").to_string(), now.format("%G-W%V").to_string(), now.format("%Y-%m").to_string()]
-}
-
-fn report_launch(agent: &ureq::Agent, data: &std::path::Path) -> Result<(), ()> {
-    if data.as_os_str().is_empty() { return Err(()); }
-    std::fs::create_dir_all(data).map_err(|_| ())?;
-    // Serialize two clients using the same install data folder. Dropping the handle releases the lock.
-    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
-        .open(data.join("analytics-launch.lock")).map_err(|_| ())?;
-    lock.lock().map_err(|_| ())?;
-    if !running() { return Ok(()); }
-    let today = utc_periods();
-    let kept = std::fs::read_to_string(data.join(LAUNCH_FILE)).ok();
-    let f = flags(kept.as_deref(), &today) & 7;
-    if f & 1 != 0 {
-        send_analytics(agent, "launch", f)?;
-        super::sunset_profiles::write_config(data, LAUNCH_FILE, &today.join(" ")).map_err(|_| ())?;
-        log_line("launch analytics sent");
-    }
-    Ok(())
-}
-
-fn send_analytics(agent: &ureq::Agent, event: &str, f: u8) -> Result<(), ()> {
+    let today = [now.format("%Y-%m-%d").to_string(), now.format("%G-W%V").to_string(), now.format("%Y-%m").to_string()];
+    let file = data.join(SEEN_FILE);
+    let kept = std::fs::read_to_string(&file).ok();
+    let f = flags(kept.as_deref(), &today);
     let os = match std::env::consts::OS {
         "linux" => "linux",
         "windows" => "windows",
@@ -523,15 +466,7 @@ fn send_analytics(agent: &ureq::Agent, event: &str, f: u8) -> Result<(), ()> {
         _ => "other",
     };
     let body = serde_json::json!({ "e": event, "v": super::sunset::VERSION, "os": os, "f": f });
-    post(agent, "/v1/a", &body, None).map(|_| ()).map_err(|_| ())
-}
-
-fn ping(agent: &ureq::Agent, data: &std::path::Path, event: &str) -> Result<(), ()> {
-    let today = utc_periods();
-    let file = data.join(SEEN_FILE);
-    let kept = std::fs::read_to_string(&file).ok();
-    let f = flags(kept.as_deref(), &today);
-    send_analytics(agent, event, f)?;
+    post(agent, "/v1/a", &body, None).map_err(|_| ())?;
     if f != 0 {
         let _ = std::fs::write(&file, today.join(" "));
     }

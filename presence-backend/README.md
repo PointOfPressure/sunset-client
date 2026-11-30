@@ -1,7 +1,7 @@
 # Sunset Presence backend
 
-Two Cloudflare Workers on the maintainer's account. Client code is in
-`client/sunset/src/game/presence.rs` and `client/mixins/sunset/presence.rs`. The main README summarizes privacy.
+Two Cloudflare Workers on the maintainer's account. The client side is `client/mixins/sunset/presence.rs`; the privacy
+summary is in the main README.
 
 | Piece | Why |
 |---|---|
@@ -15,11 +15,9 @@ No D1, no KV: nothing needs them.
 
 ## What is sent
 
-- `POST /v1/a` `{e: "launch"|"start"|"beat", v: "<version>", os: "linux"|"windows"|"macos"|"other", f: 0..15}`.
-  A `launch` is sent on the first client start of the UTC day with analytics enabled. Its flags mark the first
-  launch of the UTC day (1), ISO week (2), and month (4). `start` and `beat` are in-world pings about every
-  10 minutes and can also set bit 8 for the first in-world report ever. Each stream keeps its own date file locally.
-  The reports contain no install ID.
+- `POST /v1/a` `{e: "start"|"beat", v: "<version>", os: "linux"|"windows"|"macos"|"other", f: 0..15}`, every 10 minutes
+  in a world. `f` bits: first ping today (1), this ISO week (2), this month (4), ever (8), from dates kept in a local
+  file. No ID. Stored as one Analytics Engine data point.
 - `POST /v1/p/beat` `{room, uuid, token?, seen?}` with presence on: `room` = SHA-256 of `sunset-presence:<address>`
   (lower case, default port dropped), `uuid` = your player UUID, `seen` = the challenge hashes you matched. Developers
   add `Authorization: Bearer <key>`. Every 2 min (developers 1 min).
@@ -27,25 +25,24 @@ No D1, no KV: nothing needs them.
 
 ## Dashboard analytics
 
-The 7-, 14- and 30-day views compare complete UTC calendar days with the preceding period of equal length.
-The 90-day view shows retained history. Today is shown separately. Days without observations remain gaps,
-and a comparison requires reports on every day of both periods. The period average uses observed days.
+Everything is derived from the in-world pings above; no other client data is needed. The 7-, 14- and 30-day views
+compare complete UTC days with the preceding period of equal length; the 90-day view shows retained history. Days
+without pings stay gaps, averages use days with pings, and comparisons need pings on every day of both periods.
 
-- **Users** (the default view) counts installations that started Sunset: daily users for the selected range, the last
-  completed UTC week, the current month so far and today so far. History begins with clients that send launch reports.
-- **Pings** shows in-world activity. Pings in one completed 10-minute bucket approximate concurrent players, and each
-  ping stands for about 10 minutes of play. In-world users come from first-ping flags.
-- **At a glance** turns the selected range into short statements: the trend, how many days a weekly user started
-  Sunset, the busiest day and weekday, and the most common version and platform.
-- **Weekly and monthly users** use each stream’s own period flags and start at the stream’s first observed day.
-  **Version and platform shares** use user-days as the denominator (an installation counts once per day), with
-  changes in percentage points when both periods are complete.
+- **Users** adds up the first-of-day, week, month and ever flags: daily, weekly and monthly users are unique
+  installations that joined a world, and new installs are first pings ever. Installations that never join a world
+  are not counted.
+- **Pings** describes time in-world. One installation sends one ping per 10 minutes, so the pings in a 10-minute
+  bucket approximate players online at once: online now (last 10 minutes), average online (a day's pings / 144),
+  peak online (busiest completed bucket), online by UTC hour, and play time (a ping ≈ 10 minutes).
+- **Versions and platforms** use user-days (first-of-day pings) as the denominator, with share changes in
+  percentage points when both periods are complete.
+- **Data checks** flag combinations the client cannot produce (pings without first-of-day flags, more new installs
+  than users, more pings than one per 10 minutes per user, a week or month with fewer users than its busiest day)
+  and Analytics Engine sampling.
 
-Deploy the updated ingest Worker before distributing a client that sends launch reports.
-
-Analytics Engine sampling is accounted for with sample weights. Refresh reloads the latest available
-snapshot, which may be cached for five minutes. The dashboard bundles the Latin variable
-[Inter](https://rsms.me/inter/) web font from Google Fonts under the [SIL Open Font License](dash/public/inter-OFL.txt).
+Refresh reloads the latest snapshot, which may be cached for five minutes. The dashboard bundles the Latin variable
+[Inter](https://rsms.me/inter/) web font under the [SIL Open Font License](dash/public/inter-OFL.txt).
 
 ## Same-server check
 
@@ -94,9 +91,7 @@ SUNSET_DEV_KEY=<key> node presence-backend/test/live.mjs   # against the deploye
 ## Cost (Cloudflare prices as of November 2026)
 
 Assumed per install: 1 hour played a day, 20% with presence on, on a server 80% of that time. That is about 370 Worker
-requests, 190 Durable Object requests (about 100 SQLite rows written) and 180 Analytics Engine points a month
-before launch reporting. Daily launch reports can add up to 30 Worker requests and 30 Analytics Engine points per
-install in a 30-day month.
+requests, 190 Durable Object requests (about 100 SQLite rows written) and 180 Analytics Engine points a month.
 
 | Installs | Worker requests / month | DO requests | AE points | Plan | Cost / month |
 |---|---|---|---|---|---|
@@ -108,6 +103,6 @@ install in a 30-day month.
 Paid prices used: Workers $5/month with 10M requests (+$0.30/M) and 30M CPU ms; Durable Objects 1M requests (+$0.15/M),
 400k GB-s, 50M rows written (+$1/M); Analytics Engine 10M points (+$0.25/M; not billed yet) and 1M queries. A beat
 writes its session row only when the answer changed or half its time is gone, so rows written stay under the included
-50M even at 100k installs with everyone on presence. The dashboard is cached for 5 minutes (five queries per cache miss) and
+50M even at 100k installs with everyone on presence. The dashboard is cached for 5 minutes (6 queries per refresh) and
 costs nothing measurable. Everyone opting in to presence would add about $34 at 100k installs (requests and DO
 requests).

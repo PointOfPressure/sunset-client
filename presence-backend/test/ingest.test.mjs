@@ -59,9 +59,6 @@ test("health and unknown routes", async () => {
 test("analytics accepts only the documented shape", async () => {
   assert.equal((await post("/v1/a", { e: "start", v: "1.3.0", os: "linux", f: 15 })).status, 204);
   assert.equal((await post("/v1/a", { e: "beat", v: "1.3.0", os: "windows", f: 0 })).status, 204);
-  assert.equal((await post("/v1/a", { e: "launch", v: "2.1.1", os: "windows", f: 7 })).status, 204);
-  assert.equal((await post("/v1/a", { e: "launch", v: "2.1.1", os: "windows", f: 0 })).status, 400);
-  assert.equal((await post("/v1/a", { e: "launch", v: "2.1.1", os: "windows", f: 9 })).status, 400);
   assert.equal((await post("/v1/a", { e: "beat", v: "1.3.0", os: "haiku", f: 0 })).status, 400);
   assert.equal((await post("/v1/a", { e: "beat", v: "1.3.0", os: "linux", f: 16 })).status, 400);
   assert.equal((await post("/v1/a", { e: "beat", v: "<script>", os: "linux", f: 0 })).status, 400);
