@@ -20,111 +20,101 @@
     <noscript>Enable JavaScript to view the dashboard.</noscript>
 
     <div id="report" hidden>
+      <div id="streams" class="segments streams" role="group" aria-label="Analytics view">
+        <button type="button" data-stream="launches" aria-pressed="true">Launched installs</button>
+        <button type="button" data-stream="pings" aria-pressed="false">In-world pings</button>
+      </div>
       <section aria-labelledby="overview-title">
-        <div class="section-header">
+        <div class="section-header overview">
           <div>
-            <h2 id="overview-title">Activity overview</h2>
-            <p id="period" class="muted"></p>
+            <h2 id="overview-title"></h2>
+            <p id="view-description" class="muted"></p>
           </div>
-          <div id="ranges" class="segments" role="group" aria-label="Completed UTC days">
+          <div id="ranges" class="segments ranges" role="group" aria-label="Completed UTC days">
             <button type="button" data-days="7" aria-pressed="false">7 days</button>
             <button type="button" data-days="14" aria-pressed="false">14 days</button>
             <button type="button" data-days="30" aria-pressed="false">30 days</button>
             <button type="button" data-days="90" aria-pressed="false">90 days</button>
           </div>
         </div>
+        <p id="history-note" class="note" hidden></p>
         <dl id="metrics" class="metrics panel"></dl>
       </section>
 
-      <div class="activity-layout">
-        <section class="panel chart-panel" aria-labelledby="activity-title">
-          <div class="section-header">
-            <div>
-              <h2 id="activity-title">Activity over time</h2>
-              <p id="metric-description" class="muted"></p>
-            </div>
-            <select id="metric" aria-label="Chart metric">
-              <option value="active">Daily actives</option>
-              <option value="first">First reports</option>
-              <option value="pings">Pings</option>
-              <option value="peak">Peak 10-min pings</option>
-            </select>
-          </div>
-          <div class="chart-legend">
-            <span><i class="line-current"></i>Current period</span>
-            <span id="previous-legend"><i class="line-previous"></i>Previous period</span>
-          </div>
-          <div class="plot">
-            <svg id="plot" aria-hidden="true"></svg>
-            <p id="chart-empty" class="plot-empty muted" hidden>No observations in either period.</p>
-          </div>
-          <div class="inspect">
-            <label for="inspect-day">Inspect day</label>
-            <input type="range" id="inspect-day" min="0" max="6" value="6">
-          </div>
-          <div id="day-values" class="day-values"></div>
-          <details class="chart-data">
-            <summary>Daily values table</summary>
-            <div class="table-scroll" tabindex="0" role="region" aria-label="Daily comparison values">
-              <table>
-                <thead><tr><th scope="col">Current date</th><th scope="col">Value</th><th scope="col" data-previous>Previous date</th><th scope="col" data-previous>Value</th></tr></thead>
-                <tbody id="daily-table"></tbody>
-              </table>
-            </div>
-          </details>
-        </section>
-
-        <section class="panel context-panel" aria-labelledby="interpretation-title">
-          <h2 id="interpretation-title">Period insights</h2>
-          <dl id="insights" class="insights"></dl>
-        </section>
-      </div>
-
-      <section aria-labelledby="mix-title">
+      <section class="panel chart-panel" aria-labelledby="activity-title">
         <div class="section-header">
           <div>
-            <h2 id="mix-title">Version and platform mix</h2>
-            <p class="muted">Share of first pings each UTC day, summed across the selected period. An install can contribute on multiple days.</p>
+            <h2 id="activity-title"></h2>
+            <p id="period" class="muted"></p>
           </div>
+          <select id="metric" aria-label="In-world chart metric" hidden>
+            <option value="pings">All pings</option>
+            <option value="active">In-world installs</option>
+            <option value="peak">Peak 10-min pings</option>
+          </select>
         </div>
+        <p id="coverage" class="muted coverage"></p>
+        <div class="chart-legend">
+          <span><i class="line-current"></i>Selected period</span>
+          <span id="previous-legend"><i class="line-previous"></i>Previous period</span>
+        </div>
+        <div class="plot">
+          <svg id="plot" aria-hidden="true"></svg>
+          <p id="chart-empty" class="plot-empty muted" hidden></p>
+        </div>
+        <div class="inspect">
+          <label for="inspect-day">Inspect day</label>
+          <input type="range" id="inspect-day" min="0" max="6" value="6">
+        </div>
+        <div id="day-values" class="day-values"></div>
+        <details class="chart-data">
+          <summary>Daily values</summary>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Daily values">
+            <table>
+              <thead><tr><th scope="col">Date</th><th scope="col">Count</th><th scope="col" data-previous>Previous date</th><th scope="col" data-previous>Count</th></tr></thead>
+              <tbody id="daily-table"></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <details class="panel disclosure">
+        <summary>Versions and platforms</summary>
+        <p id="mix-description" class="muted"></p>
         <div class="mix-layout">
-          <section class="panel inset" aria-labelledby="version-title">
+          <section aria-labelledby="version-title">
             <h3 id="version-title">Sunset versions</h3>
             <div id="versions"></div>
           </section>
-          <section class="panel inset" aria-labelledby="platform-title">
+          <section aria-labelledby="platform-title">
             <h3 id="platform-title">Platforms</h3>
             <div id="platforms"></div>
           </section>
         </div>
-      </section>
+      </details>
 
-      <details class="panel calendar">
-        <summary>UTC calendar activity</summary>
-        <p class="muted">Week and month totals come from first pings in each calendar period. Counts with missing days reflect observed pings.</p>
-        <div id="calendar" class="mix-layout"></div>
+      <details class="panel disclosure">
+        <summary>Weekly and monthly installs</summary>
+        <p id="calendar-description" class="muted"></p>
+        <div id="calendar" class="mix-layout calendar"></div>
       </details>
     </div>
 
-    <section id="pipeline" class="panel inset" aria-labelledby="pipeline-title" hidden>
-      <div class="section-header">
-        <div>
-          <h2 id="pipeline-title">Recent telemetry</h2>
-          <p id="last-ping" class="muted"></p>
-        </div>
-        <p id="health"></p>
-      </div>
-      <dl id="recent" class="recent"></dl>
-    </section>
+    <details id="pipeline" class="panel disclosure" hidden>
+      <summary>Collection status</summary>
+      <p id="last-event" class="muted"></p>
+      <p id="health"></p>
+      <dl id="recent" class="recent" hidden></dl>
+    </details>
 
     <footer>
       <details>
-        <summary>How to read these estimates</summary>
+        <summary>How counts work</summary>
         <ul>
-          <li>The client sends an anonymous ping about every 10 minutes while in a world with analytics enabled. A peak is the largest count in an aligned, completed 10-minute UTC bucket. Reconnects, restarts, and ping timing can affect counts.</li>
-          <li>Daily, weekly and monthly actives come from client first-ping flags. First-reported installs are pings flagged as the install’s first report. Sampling, reinstalls, client clocks and ping delivery can affect these estimates.</li>
-          <li>Comparisons require observed pings on each day of both periods. A day with pings can still contain data gaps. The 90-day view has no prior-period comparison and omits the oldest day when it extends past retention.</li>
-          <li>Presence sessions, player UUIDs and servers are outside this dataset.</li>
+          <li>Launched installs are estimated from anonymous reports when Sunset starts. The client counts each installation once per UTC day, week or month using local state.</li>
+          <li>In-world pings are sent about every 10 minutes during play. In-world installs use first-ping flags. A peak is the highest count in a completed 10-minute bucket.</li>
+          <li>Gaps mark days with no observed reports. Comparisons require reports on every day in both periods. Sampling, delivery and local state resets can affect estimates.</li>
+          <li>These reports contain the Sunset version, OS family and flags. Presence sessions, player UUIDs and servers are outside this dataset.</li>
         </ul>
       </details>
     </footer>

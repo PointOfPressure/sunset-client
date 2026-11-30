@@ -1,7 +1,7 @@
 # Sunset Presence backend
 
-Two Cloudflare Workers on the maintainer's account. The client side is `client/mixins/sunset/presence.rs`; the privacy
-summary is in the main README.
+Two Cloudflare Workers on the maintainer's account. Client code is in
+`client/sunset/src/game/presence.rs` and `client/mixins/sunset/presence.rs`. The main README summarizes privacy.
 
 | Piece | Why |
 |---|---|
@@ -15,9 +15,11 @@ No D1, no KV: nothing needs them.
 
 ## What is sent
 
-- `POST /v1/a` `{e: "start"|"beat", v: "<version>", os: "linux"|"windows"|"macos"|"other", f: 0..15}`, every 10 minutes
-  in a world. `f` bits: first ping today (1), this ISO week (2), this month (4), ever (8), from dates kept in a local
-  file. No ID. Stored as one Analytics Engine data point.
+- `POST /v1/a` `{e: "launch"|"start"|"beat", v: "<version>", os: "linux"|"windows"|"macos"|"other", f: 0..15}`.
+  A `launch` is sent on the first client start of the UTC day with analytics enabled. Its flags mark the first
+  launch of the UTC day (1), ISO week (2), and month (4). `start` and `beat` are in-world pings about every
+  10 minutes and can also set bit 8 for the first in-world report ever. Each stream keeps its own date file locally.
+  The reports contain no install ID.
 - `POST /v1/p/beat` `{room, uuid, token?, seen?}` with presence on: `room` = SHA-256 of `sunset-presence:<address>`
   (lower case, default port dropped), `uuid` = your player UUID, `seen` = the challenge hashes you matched. Developers
   add `Authorization: Bearer <key>`. Every 2 min (developers 1 min).
@@ -27,15 +29,14 @@ No D1, no KV: nothing needs them.
 
 The 7-, 14- and 30-day views compare complete UTC calendar days with the preceding period of equal length.
 The 90-day view shows retained history. Today is shown separately. Days without observations remain gaps,
-and a comparison requires pings on every day of both periods. This indicates day-level coverage only.
+and a comparison requires reports on every day of both periods. The period average uses observed days.
 
-- **Daily actives** come from first-ping flags. The period average uses observed days. Weekly and monthly
-  actives use their own flags, so repeated activity across days does not add to those counts.
-- **First-reported installs** count first-ever ping flags. This measures reporting installs and can be affected by
-  reinstalls, delayed adoption of analytics and local state resets.
-- **Peak 10-minute pings** is the busiest completed bucket. **Total pings** is all ping traffic in the period.
-- **Version and platform shares** use daily first pings as the denominator. An install can contribute
-  on multiple days. Changes are in percentage points against the prior period.
+- **Launched installs** shows startup reports from clients that support them. History begins with their first reports.
+- **In-world pings** shows ping volume, the busiest completed 10-minute bucket, and installs estimated from first-ping flags.
+- **Weekly and monthly installs** use each stream’s own period flags. **Version and platform shares** use the selected
+  stream’s daily reports as the denominator. An install can contribute on multiple days.
+
+Deploy the updated ingest Worker before distributing a client that sends launch reports.
 
 Analytics Engine sampling is accounted for with sample weights. Refresh reloads the latest available
 snapshot, which may be cached for five minutes. The dashboard bundles the Latin variable
@@ -88,7 +89,9 @@ SUNSET_DEV_KEY=<key> node presence-backend/test/live.mjs   # against the deploye
 ## Cost (Cloudflare prices as of November 2026)
 
 Assumed per install: 1 hour played a day, 20% with presence on, on a server 80% of that time. That is about 370 Worker
-requests, 190 Durable Object requests (about 100 SQLite rows written) and 180 Analytics Engine points a month.
+requests, 190 Durable Object requests (about 100 SQLite rows written) and 180 Analytics Engine points a month
+before launch reporting. Daily launch reports can add up to 30 Worker requests and 30 Analytics Engine points per
+install in a 30-day month.
 
 | Installs | Worker requests / month | DO requests | AE points | Plan | Cost / month |
 |---|---|---|---|---|---|

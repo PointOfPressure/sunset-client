@@ -12,13 +12,13 @@ const timestamp = new Intl.DateTimeFormat("en-GB", {
   day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
 });
 
-const metrics = {
-  active: { description: "Installs estimated from each day’s first-ping flags.", read: (day) => day.active },
-  first: { description: "Pings flagged as the install’s first report, by UTC day.", read: (day) => day.first },
-  pings: { description: "All analytics pings observed each UTC day.", read: (day) => day.pings },
-  peak: { description: "Largest completed 10-minute ping bucket each UTC day.", read: (day) => day.peak?.pings ?? null },
+const pingMetrics = {
+  active: { label: "Daily in-world installs", read: (day) => day.active },
+  pings: { label: "Pings by day", read: (day) => day.pings },
+  peak: { label: "Daily peak of 10-minute pings", empty: "No completed 10-minute buckets in this view.", read: (day) => day.peak?.pings ?? null },
 };
 
+let stream = "launches";
 let days = 7;
 let snapshot;
 
@@ -67,16 +67,22 @@ function comparison(value, baseline, comparable) {
   return `${signedPercent.format((value - baseline) / baseline)} vs prior period`;
 }
 
-function renderMetrics({ current, previous, comparable, peakComparable }) {
-  const rows = [
-    ["Average daily actives", current.averageActive, previous?.averageActive, comparable, decimal],
-    ["First-reported installs", current.firstReports, previous?.firstReports, comparable, number],
-    ["Peak 10-min pings", current.peak?.pings, previous?.peak?.pings, peakComparable, number],
-    ["Total pings", current.pings, previous?.pings, comparable, number],
+function renderMetrics(data, { current, previous, comparable }) {
+  const launched = stream === "launches";
+  const busiestDay = current.points.reduce((best, point) =>
+    point.active != null && (!best || point.active > best.active) ? point : best, null);
+  const rows = launched ? [
+    ["Launched today", data.today.active, number, "UTC day to date"],
+    ["Daily average", current.averageActive, decimal, previous && comparison(current.averageActive, previous.averageActive, comparable)],
+    ["Busiest day", busiestDay?.active, number, busiestDay && date(busiestDay.day)],
+  ] : [
+    ["Pings in period", current.pings, number, previous && comparison(current.pings, previous.pings, comparable)],
+    ["Peak 10-min pings", current.peak?.pings, number, current.peak && time(current.peak.at)],
+    ["Avg. in-world installs", current.averageActive, decimal, previous && comparison(current.averageActive, previous.averageActive, comparable)],
   ];
-  $("metrics").replaceChildren(...rows.map(([label, value, baseline, canCompare, format]) => {
+  $("metrics").replaceChildren(...rows.map(([label, value, format, note]) => {
     const group = definition(label, count(value, format), "metric-value");
-    if (previous) group.append(node("dd", comparison(value, baseline, canCompare), "metric-delta"));
+    if (note) group.append(node("dd", note, "metric-delta"));
     return group;
   }));
 }
@@ -100,13 +106,15 @@ function inspectDay(current, previous) {
 const chart = createChart($("plot"), $("chart-empty"), $("inspect-day"), inspectDay);
 
 function renderTrend(window, reset) {
-  const metric = metrics[$("metric").value];
-  $("metric-description").textContent = metric.description;
+  const metric = stream === "launches"
+    ? { label: "Daily launched installs", read: (day) => day.active }
+    : pingMetrics[$("metric").value];
+  $("activity-title").textContent = metric.label;
   const series = ({ points }) => points.map((point) => ({ day: point.day, value: metric.read(point) }));
   const current = series(window.current);
   const previous = window.previous ? series(window.previous) : null;
   $("previous-legend").hidden = !previous;
-  $("chart-empty").textContent = previous ? "No observations in either period." : "No observations in this period.";
+  $("chart-empty").textContent = stream === "launches" ? "No launch reports in this view." : metric.empty || "No in-world reports in this view.";
   for (const heading of document.querySelectorAll("[data-previous]")) heading.hidden = !previous;
   chart.update(current, previous, reset);
   const values = $("daily-table");
@@ -118,41 +126,16 @@ function renderTrend(window, reset) {
   }
 }
 
-function renderInsights({ current, previous, comparable, versions }) {
-  const observations = previous
-    ? `${current.observedDays}/${days} current days and ${previous.observedDays}/${days} prior days had pings.`
-    : `${current.observedDays}/${days} days had pings. The previous period falls outside the dashboard’s history.`;
-  let activity = "The average uses days with pings.";
-  if (comparable) {
-    activity = `${count(current.averageActive, decimal)} daily actives on average, compared with ${count(previous.averageActive, decimal)} in the prior period.`;
-  } else if (previous) {
-    activity = "Day-level gaps prevent a like-for-like comparison. " + activity;
-  }
-  const busiest = current.peak
-    ? `${count(current.peak.pings)} pings in the 10 minutes starting ${time(current.peak.at)}.`
-    : "No completed 10-minute bucket was observed in this period.";
-  const insights = [
-    ["Days with telemetry", observations],
-    ["Daily activity", activity],
-    ["Busiest observed bucket", busiest],
-  ];
-  const leader = versions?.items[0];
-  if (leader) {
-    const change = leader.previousShare == null ? "" : ` (${signed.format((leader.share - leader.previousShare) * 100)} pp vs prior period)`;
-    insights.push(["Most reported version", `${leader.category} accounted for ${percent.format(leader.share)} of daily first pings${change}.`]);
-  }
-  $("insights").replaceChildren(...insights.map(([label, message]) => definition(label, message)));
-}
-
 const platformNames = { windows: "Windows", linux: "Linux", macos: "macOS", other: "Other" };
 
 function renderMix(box, mix, label, showComparison) {
   box.replaceChildren();
+  const source = stream === "launches" ? "daily launch reports" : "daily first pings";
   if (!mix?.items.length) {
-    box.append(node("p", mix ? "No daily first pings were observed in this period." : "This breakdown is unavailable in the current snapshot.", "mix-note"));
+    box.append(node("p", mix ? `No ${source} in this period.` : "Breakdown unavailable.", "mix-note"));
     return;
   }
-  const headers = [label, "First pings", "Share"];
+  const headers = [label, "Reports", "Share"];
   if (showComparison) headers.push("Change (pp)");
   const distribution = table(headers, "mix-table");
   const body = distribution.createTBody();
@@ -170,7 +153,7 @@ function renderMix(box, mix, label, showComparison) {
     if (showComparison) cells.push(previousShare === null ? "—" : signed.format((share - previousShare) * 100));
     tableRow(body, name, cells);
   }
-  const total = `${count(mix.total)} estimated daily first pings.`;
+  const total = `${count(mix.total)} estimated ${source}.`;
   let prior = "";
   if (showComparison) {
     prior = mix.items[0].previousShare == null ? " Prior-period share unavailable." : " Change in percentage points vs prior period.";
@@ -179,16 +162,39 @@ function renderMix(box, mix, label, showComparison) {
 }
 
 function showWindow() {
-  const window = snapshot.windows[days];
+  const launched = stream === "launches";
+  const data = launched ? snapshot.launches : snapshot;
+  const window = data.windows[days];
+  for (const button of $("streams").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.stream === stream));
+  }
   for (const button of $("ranges").querySelectorAll("button")) {
     button.setAttribute("aria-pressed", String(Number(button.dataset.days) === days));
   }
+  $("overview-title").textContent = launched ? "Sunset launches" : "In-world activity";
+  $("view-description").textContent = launched
+    ? "Estimated installs that started the Sunset client, counted once per UTC day."
+    : "Anonymous pings sent about every 10 minutes while playing.";
+  $("history-note").hidden = !launched || Boolean(data.latestAt);
+  $("history-note").textContent = "Launch history begins when clients with launch reporting send their first report.";
+  $("metric").hidden = launched;
   $("period").textContent = dateRange(window.current) + " UTC" + (window.previous ? ` · vs ${dateRange(window.previous)}` : " · retained history");
-  renderMetrics(window);
+  $("coverage").textContent = window.comparable ? "" :
+    `${window.current.observedDays} of ${days} selected days have reports` +
+    (window.previous ? ` · ${window.previous.observedDays} of ${days} previous days` : "") + ". Averages use days with reports.";
+  $("coverage").hidden = window.comparable;
+  $("mix-description").textContent = launched
+    ? "Share of daily launch reports. An install can contribute on multiple days."
+    : "Share of daily first pings. An install can contribute on multiple days.";
+  $("calendar-description").textContent = launched
+    ? "Launches count an install once per UTC week or month."
+    : "In-world installs are counted once per UTC week or month.";
+  renderMetrics(data, window);
   renderTrend(window, true);
-  renderInsights(window);
   renderMix($("versions"), window.versions, "Version", Boolean(window.previous));
   renderMix($("platforms"), window.platforms, "Platform", Boolean(window.previous));
+  renderCalendar(data);
+  renderRecent(launched);
 }
 
 function renderCalendar(data) {
@@ -221,15 +227,16 @@ function renderHealth(health) {
   );
 }
 
-function renderRecent(data) {
-  $("last-ping").textContent = data.latestPingAt ? `Latest observed ping · ${time(data.latestPingAt)}` : "No pings observed in retained data.";
+function renderRecent(launched) {
+  const latest = launched ? snapshot.launches.latestAt : snapshot.latestPingAt;
+  const report = launched ? "launch report" : "in-world ping";
+  $("last-event").textContent = latest ? `Last ${report} · ${time(latest)}` : `No ${report} in retained data.`;
+  $("recent").hidden = launched;
+  if (launched) return;
   $("recent").replaceChildren(...[
-    ["Pings · last 10 min", data.recent.pings10m],
-    ["Pings · last hour", data.recent.pings1h],
-    ["Actives · today UTC", data.today.active],
-    ["10-min peak · 24 h", data.recent.last24h?.pings],
-    ["10-min peak · 7 days", data.recent.last7d?.pings],
-    ["10-min peak · 90 days", data.recent.last90d?.pings],
+    ["Pings in last 10 min", snapshot.recent.pings10m],
+    ["Pings in last hour", snapshot.recent.pings1h],
+    ["In-world installs today (UTC)", snapshot.today.active],
   ].map(([label, value]) => definition(label, count(value))));
 }
 
@@ -251,12 +258,10 @@ async function load() {
     }
     const data = await response.json();
     if (data.health) renderHealth(data.health);
-    if (!response.ok || !data.windows) throw new Error("Analytics unavailable");
+    if (!response.ok || !data.windows || !data.launches) throw new Error("Analytics unavailable");
     snapshot = data;
     $("report").hidden = false;
     showWindow();
-    renderRecent(data);
-    renderCalendar(data);
     setStatus(`Snapshot · ${time(data.at)}`);
   } catch {
     setStatus(snapshot ? `${failure} Showing snapshot from ${time(snapshot.at)}.` : failure, true);
@@ -266,6 +271,12 @@ async function load() {
 }
 
 $("refresh").addEventListener("click", load);
+$("streams").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button || button.dataset.stream === stream) return;
+  stream = button.dataset.stream;
+  showWindow();
+});
 $("ranges").addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;

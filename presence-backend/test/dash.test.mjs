@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, { passwordOk } from "../dash/src/index.js";
-import { summarise } from "../dash/src/analytics.js";
+import { queries, summarise } from "../dash/src/analytics.js";
 
 const req = (auth) => new Request("https://dash.example/", { headers: auth ? { authorization: auth } : {} });
 const basic = (user, pass) => `Basic ${btoa(`${user}:${pass}`)}`;
@@ -111,6 +111,45 @@ test("version shares use the full weighted totals and retain the tail across bot
   assert.deepEqual(mix.items.at(-1), { category: null, n: 5, share: 0.05, previousShare: 0.5 });
   const truncated = Array.from({ length: 501 }, (_, i) => ({ category: `test-${i}`, current7: 1 }));
   assert.equal(summarise({ ...empty, versions: truncated }, asOf).windows[7].versions, null);
+});
+
+test("launch reports have their own dates, calendars and version mix", () => {
+  const s = summarise({
+    ...empty,
+    recent: [{ ten: 3, hour: 11, latest: sec(asOf - 120_000) }],
+    daily: [
+      dayRow(today - DAY, 18, 2, { stream: "ping" }),
+      dayRow(today - DAY, 9, 0, { stream: "launch", pings: 9, week: 7, month: 4 }),
+      dayRow(today, 6, 0, { stream: "launch", pings: 6, week: 6, month: 2, latest: sec(asOf - 60_000) }),
+    ],
+    versions: [
+      { stream: "ping", category: "2.0.0", current7: 18 },
+      { stream: "launch", category: "2.1.1", current7: 9 },
+    ],
+  }, asOf);
+  assert.equal(s.recent.pings10m, 3);
+  assert.equal(s.today.active, null);
+  assert.equal(s.windows[7].current.pings, 100);
+  assert.equal(s.windows[7].current.averageActive, 18);
+  assert.equal(s.latestPingAt, "2026-11-16T15:23:00.000Z");
+  assert.equal(s.windows[7].versions.items[0].category, "2.0.0");
+  assert.equal(s.launches.latestAt, "2026-11-16T15:24:00.000Z");
+  assert.equal(s.launches.today.active, 6);
+  assert.equal(s.launches.weekly[0].active, 6);
+  assert.equal(s.launches.monthly[0].active, 6);
+  assert.equal(s.launches.windows[7].current.averageActive, 9);
+  assert.equal(s.launches.windows[7].current.points.at(-2).active, null);
+  assert.equal(s.launches.windows[7].versions.items[0].category, "2.1.1");
+  assert.equal(s.launches.windows[7].comparable, false);
+
+  const legacy = summarise({ ...empty, daily: [dayRow(today - DAY, 18, 2)] }, asOf);
+  assert.equal(legacy.launches.latestAt, null);
+  assert.equal(legacy.launches.windows[7].current.averageActive, null);
+  assert.equal(legacy.windows[7].current.averageActive, 18);
+
+  assert.match(queries(asOf).recent, /blob1 IN \('start', 'beat'\)/);
+  assert.match(queries(asOf).slots, /blob1 IN \('start', 'beat'\)/);
+  assert.match(queries(asOf).daily, /GROUP BY stream, bucket/);
 });
 
 test("stats route authenticates before reading the cache and keeps cached JSON private", async (t) => {

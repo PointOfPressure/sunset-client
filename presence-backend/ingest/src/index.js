@@ -1,8 +1,7 @@
 // Sunset Presence ingest Worker. Two separate jobs that share nothing but this file:
 //
-// POST /v1/a        anonymous analytics: one data point in Analytics Engine per ping. No ID of any kind: a ping says
-//                   the Sunset version, the OS family and whether it is this install's first ping of the day / ISO
-//                   week / month / ever (the client keeps those dates locally). Counts come from summing the flags.
+// POST /v1/a        anonymous analytics: one data point per launch report or in-world ping. Each stream carries
+//                   version, OS family and first-report flags, with no installation ID.
 // POST /v1/p/beat   presence (opt-in): a session in the room of one server (the client sends a SHA-256 of the server's
 //                   address, never the address). Held in the room's Durable Object's memory only, never stored.
 // POST /v1/p/leave  ends a presence session at once.
@@ -66,9 +65,12 @@ async function readBody(req) {
 
 export function analyticsPoint(body) {
   const { e, v, os, f } = body;
-  if ((e !== "start" && e !== "beat") || typeof v !== "string" || !VERSION_RE.test(v) || !OSES.has(os)) return null;
+  if (!["launch", "start", "beat"].includes(e) || typeof v !== "string" || !VERSION_RE.test(v) || !OSES.has(os)) return null;
   if (!Number.isInteger(f) || f < 0 || f > 15) return null;
-  return { blobs: [e, v, os], doubles: [1, f & 1, (f >> 1) & 1, (f >> 2) & 1, (f >> 3) & 1], indexes: ["sunset"] };
+  if (e === "launch" && (f > 7 || !(f & 1))) return null;
+  // Give launches their own sampling index so ping volume cannot dominate write-time sampling.
+  const index = e === "launch" ? "sunset-launch" : "sunset";
+  return { blobs: [e, v, os], doubles: [1, f & 1, (f >> 1) & 1, (f >> 2) & 1, (f >> 3) & 1], indexes: [index] };
 }
 
 export default {
