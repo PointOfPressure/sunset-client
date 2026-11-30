@@ -20,81 +20,86 @@
     <noscript>Enable JavaScript to view the dashboard.</noscript>
 
     <div id="report" hidden>
-      <div id="streams" class="segments streams" role="group" aria-label="Analytics view">
-        <button type="button" data-stream="launches" aria-pressed="true">Launched installs</button>
-        <button type="button" data-stream="pings" aria-pressed="false">In-world pings</button>
-      </div>
-      <section aria-labelledby="overview-title">
-        <div class="section-header overview">
-          <div>
-            <h2 id="overview-title"></h2>
-            <p id="view-description" class="muted"></p>
-          </div>
-          <div id="ranges" class="segments ranges" role="group" aria-label="Completed UTC days">
-            <button type="button" data-days="7" aria-pressed="false">7 days</button>
-            <button type="button" data-days="14" aria-pressed="false">14 days</button>
-            <button type="button" data-days="30" aria-pressed="false">30 days</button>
-            <button type="button" data-days="90" aria-pressed="false">90 days</button>
-          </div>
+      <div class="toolbar">
+        <div id="streams" class="segments streams" role="group" aria-label="Analytics view">
+          <button type="button" data-stream="launches" aria-pressed="true">Users</button>
+          <button type="button" data-stream="pings" aria-pressed="false">Pings</button>
         </div>
-        <p id="history-note" class="note" hidden></p>
-        <dl id="metrics" class="metrics panel"></dl>
+        <div id="ranges" class="segments ranges" role="group" aria-label="Completed UTC days">
+          <button type="button" data-days="7" aria-pressed="false">7 days</button>
+          <button type="button" data-days="14" aria-pressed="false">14 days</button>
+          <button type="button" data-days="30" aria-pressed="false">30 days</button>
+          <button type="button" data-days="90" aria-pressed="false">90 days</button>
+        </div>
+      </div>
+      <p id="view-description" class="lede"></p>
+      <p id="history-note" class="note" hidden></p>
+
+      <dl id="metrics" class="metrics panel"></dl>
+
+      <section class="panel insights" aria-labelledby="insights-title">
+        <h2 id="insights-title">At a glance</h2>
+        <ul id="insights"></ul>
       </section>
 
       <section class="panel chart-panel" aria-labelledby="activity-title">
         <div class="section-header">
           <div>
             <h2 id="activity-title"></h2>
-            <p id="period" class="muted"></p>
+            <p id="metric-description" class="muted"></p>
           </div>
-          <select id="metric" aria-label="In-world chart metric" hidden>
-            <option value="pings">All pings</option>
-            <option value="active">In-world installs</option>
-            <option value="peak">Peak 10-min pings</option>
+          <select id="metric" aria-label="Chart metric" hidden>
+            <option value="active">In-world users</option>
+            <option value="hours">Play hours</option>
+            <option value="peak">Peak concurrent</option>
+            <option value="pings">Pings</option>
           </select>
         </div>
-        <p id="coverage" class="muted coverage"></p>
         <div class="chart-legend">
-          <span><i class="line-current"></i>Selected period</span>
-          <span id="previous-legend"><i class="line-previous"></i>Previous period</span>
+          <span><i class="line-current"></i><span id="current-legend"></span></span>
+          <span id="previous-legend"><i class="line-previous"></i><span></span></span>
+          <span id="average-legend"><i class="line-average"></i><span></span></span>
         </div>
-        <div class="plot">
+        <p id="coverage" class="caution coverage" hidden></p>
+        <div id="plot-area" class="plot" tabindex="0" role="group" aria-roledescription="chart"
+             aria-label="Daily chart. Use the left and right arrow keys to read each day.">
           <svg id="plot" aria-hidden="true"></svg>
+          <div id="tooltip" class="tooltip" hidden></div>
           <p id="chart-empty" class="plot-empty muted" hidden></p>
         </div>
-        <div class="inspect">
-          <label for="inspect-day">Inspect day</label>
-          <input type="range" id="inspect-day" min="0" max="6" value="6">
-        </div>
-        <div id="day-values" class="day-values"></div>
+        <p id="chart-live" class="visually-hidden" aria-live="polite"></p>
         <details class="chart-data">
           <summary>Daily values</summary>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Daily values">
             <table>
-              <thead><tr><th scope="col">Date</th><th scope="col">Count</th><th scope="col" data-previous>Previous date</th><th scope="col" data-previous>Count</th></tr></thead>
+              <thead><tr><th scope="col">Date</th><th scope="col">Value</th><th scope="col" data-previous>Previous date</th><th scope="col" data-previous>Value</th></tr></thead>
               <tbody id="daily-table"></tbody>
             </table>
           </div>
         </details>
       </section>
 
-      <details class="panel disclosure">
-        <summary>Versions and platforms</summary>
-        <p id="mix-description" class="muted"></p>
+      <section class="panel breakdown" aria-labelledby="mix-title">
+        <div class="section-header">
+          <div>
+            <h2 id="mix-title">Versions and platforms</h2>
+            <p id="mix-description" class="muted"></p>
+          </div>
+        </div>
         <div class="mix-layout">
           <section aria-labelledby="version-title">
-            <h3 id="version-title">Sunset versions</h3>
+            <h3 id="version-title">Sunset version</h3>
             <div id="versions"></div>
           </section>
           <section aria-labelledby="platform-title">
-            <h3 id="platform-title">Platforms</h3>
+            <h3 id="platform-title">Platform</h3>
             <div id="platforms"></div>
           </section>
         </div>
-      </details>
+      </section>
 
       <details class="panel disclosure">
-        <summary>Weekly and monthly installs</summary>
+        <summary id="calendar-title">Weekly and monthly users</summary>
         <p id="calendar-description" class="muted"></p>
         <div id="calendar" class="mix-layout calendar"></div>
       </details>
@@ -104,17 +109,17 @@
       <summary>Collection status</summary>
       <p id="last-event" class="muted"></p>
       <p id="health"></p>
-      <dl id="recent" class="recent" hidden></dl>
     </details>
 
     <footer>
       <details>
         <summary>How counts work</summary>
         <ul>
-          <li>Launched installs are estimated from anonymous reports when Sunset starts. The client counts each installation once per UTC day, week or month using local state.</li>
-          <li>In-world pings are sent about every 10 minutes during play. In-world installs use first-ping flags. A peak is the highest count in a completed 10-minute bucket.</li>
-          <li>Gaps mark days with no observed reports. Comparisons require reports on every day in both periods. Sampling, delivery and local state resets can affect estimates.</li>
-          <li>These reports contain the Sunset version, OS family and flags. Presence sessions, player UUIDs and servers are outside this dataset.</li>
+          <li><strong>Users</strong> come from an anonymous report when Sunset reaches its first frame. Each installation reports once per UTC day and flags its first report of the UTC week and month, so daily, weekly and monthly users are unique installations, not people.</li>
+          <li><strong>Pings</strong> are sent when a player joins a world and about every 10 minutes while playing. Pings in one 10-minute bucket approximate how many players were in-world at once, and each ping stands for about 10 minutes of play.</li>
+          <li>Shares in “Versions and platforms” use user-days: one installation on three days counts three times. Changes are percentage points (pts) of share against the previous period.</li>
+          <li>Comparisons need reports on every day of both periods. Days without reports appear as gaps. Sampling, delivery and reset local state can affect estimates.</li>
+          <li>Reports contain the Sunset version, OS family and flags only. Presence sessions, player UUIDs and servers are not in this dataset.</li>
         </ul>
       </details>
     </footer>

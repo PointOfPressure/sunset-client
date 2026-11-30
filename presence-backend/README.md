@@ -31,10 +31,15 @@ The 7-, 14- and 30-day views compare complete UTC calendar days with the precedi
 The 90-day view shows retained history. Today is shown separately. Days without observations remain gaps,
 and a comparison requires reports on every day of both periods. The period average uses observed days.
 
-- **Launched installs** shows startup reports from clients that support them. History begins with their first reports.
-- **In-world pings** shows ping volume, the busiest completed 10-minute bucket, and installs estimated from first-ping flags.
-- **Weekly and monthly installs** use each stream’s own period flags. **Version and platform shares** use the selected
-  stream’s daily reports as the denominator. An install can contribute on multiple days.
+- **Users** (the default view) counts installations that started Sunset: daily users for the selected range, the last
+  completed UTC week, the current month so far and today so far. History begins with clients that send launch reports.
+- **Pings** shows in-world activity. Pings in one completed 10-minute bucket approximate concurrent players, and each
+  ping stands for about 10 minutes of play. In-world users come from first-ping flags.
+- **At a glance** turns the selected range into short statements: the trend, how many days a weekly user started
+  Sunset, the busiest day and weekday, and the most common version and platform.
+- **Weekly and monthly users** use each stream’s own period flags and start at the stream’s first observed day.
+  **Version and platform shares** use user-days as the denominator (an installation counts once per day), with
+  changes in percentage points when both periods are complete.
 
 Deploy the updated ingest Worker before distributing a client that sends launch reports.
 

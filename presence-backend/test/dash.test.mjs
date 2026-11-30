@@ -88,8 +88,12 @@ test("gaps preserve UTC positions and distinguish missing observations from zero
   assert.equal(platforms, null);
   assert.equal(s.today.active, null);
   assert.equal(s.weekly[0].active, null);
+  assert.deepEqual(s.weekly.map((week) => week.from), ["2026-11-16", "2026-11-09"]);
+  assert.deepEqual(s.monthly.map((month) => month.from), ["2026-11-01"]);
 
   const noPings = summarise(empty, asOf);
+  assert.deepEqual(noPings.weekly, []);
+  assert.deepEqual(noPings.launches.monthly, []);
   assert.equal(noPings.latestPingAt, null);
   assert.equal(noPings.recent.pings10m, 0);
   assert.equal(noPings.windows[7].current.pings, null);

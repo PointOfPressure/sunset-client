@@ -96,9 +96,13 @@ function distribution(rows, days, comparable) {
   return { total, items };
 }
 
+// Calendar periods start at the first observed day, so retention before a stream existed
+// doesn't show up as a column of empty weeks.
 function calendarTotals(days, oldest, today, start, next, field) {
   const periods = [];
-  for (let from = start(oldest); from <= today; from = next(from)) {
+  const observed = [...days.keys()].filter((day) => day >= oldest && day <= today);
+  if (!observed.length) return periods;
+  for (let from = start(Math.min(...observed)); from <= today; from = next(from)) {
     const end = next(from);
     const through = Math.min(end - DAY, today);
     let active = 0;
