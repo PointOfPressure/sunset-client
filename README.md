@@ -423,9 +423,9 @@ Modules marked *experimental* below are new strategies that haven't been proven 
 Sunset Presence has two switches, both on by default. Find it in Options > Mods > Sunset > Client, or with `.pages`.
 Turning the module off sends nothing.
 
-- **Anonymous analytics:** once per UTC day when the Sunset client starts, and about every 10 minutes in a world,
-  Sunset sends its version, your OS family and first-report flags. Launches and in-world pings keep separate dates
-  locally. The reports contain no ID, account, name, server, IP-derived data, hardware or settings.
+- **Anonymous analytics:** every 10 minutes in a world, the Sunset version, your OS family, and whether this is your
+  first launch today, this week, this month and ever. No ID, account, name, server, IP-derived data, hardware or
+  settings.
 - **Share in-game presence:** while you are on a server, your player UUID and a SHA-256 of the server's address, so a
   Sunset developer on the same server sees a sun by your name in their tab list. It is deleted when you leave.
 

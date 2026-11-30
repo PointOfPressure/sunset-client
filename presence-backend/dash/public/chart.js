@@ -165,3 +165,49 @@ export function createChart({ area, svg, tooltip, empty, live, describe }) {
     },
   };
 }
+
+// 24 bars, one per UTC hour. Each bar's <title> gives its value on hover; the busiest hour is highlighted.
+export function createBars(svg, describe) {
+  let values = [];
+  function draw() {
+    const width = svg.clientWidth;
+    if (!width) return;
+    const height = svg.clientHeight;
+    svg.replaceChildren();
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    if (!values.length) return;
+    const max = Math.max(...values);
+    const step = tickStep(max || 1);
+    const top = Math.max(step, Math.ceil(max / step) * step);
+    const left = Math.max(31, axisNumber.format(top).length * 6 + 12);
+    const right = width - 4;
+    const bottom = height - 22;
+    const y = (value) => bottom - (bottom - 8) * value / top;
+    for (let value = 0; value <= top + step / 1e6; value += step) {
+      svg.append(
+        shape("line", { x1: left, x2: right, y1: y(value), y2: y(value), class: "gridline" }),
+        shape("text", { x: left - 7, y: y(value) + 4, "text-anchor": "end" }, axisNumber.format(value)),
+      );
+    }
+    const slot = (right - left) / 24;
+    const every = slot >= 26 ? 1 : slot >= 13 ? 3 : 6;
+    for (const [hour, value] of values.entries()) {
+      const bar = shape("rect", {
+        x: left + hour * slot + slot * 0.15, width: slot * 0.7, y: y(value), height: Math.max(0, bottom - y(value)), rx: 2,
+        class: value === max && max > 0 ? "bar peak" : "bar",
+      });
+      bar.append(shape("title", {}, describe(hour, value)));
+      svg.append(bar);
+      if (hour % every === 0) {
+        svg.append(shape("text", { x: left + (hour + 0.5) * slot, y: height - 5, "text-anchor": "middle" }, String(hour).padStart(2, "0")));
+      }
+    }
+  }
+  new ResizeObserver(draw).observe(svg);
+  return {
+    update(next) {
+      values = next ?? [];
+      draw();
+    },
+  };
+}
