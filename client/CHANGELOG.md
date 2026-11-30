@@ -10,6 +10,11 @@ section of the version they build into the signed manifest, and the launcher sho
 
 ## Unreleased
 
+## 2.1.2
+
+### Fixed
+- **Windows: the launcher opens on every PC. 2.1.1's read its shaders from the PC that built it, so it only opened there (reported by KRAMMC and poet)**
+
 ## 2.1.1
 
 ### Fixed

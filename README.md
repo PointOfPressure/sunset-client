@@ -12,7 +12,7 @@ Sunset adds over 160 modules to Horizon: combat, movement, building, ESP and wor
 a click menu or chat commands, can be bound to a key, and can be saved as a profile. It is written in Rust and
 compiled into the game.
 
-**Current version:** Sunset 2.1.1, for Horizon main of 23 Nov 2026 (`2e7d2c6`, with Sunset's hook patches: fork `9defaa0`).
+**Current version:** Sunset 2.1.2, for Horizon main of 23 Nov 2026 (`2e7d2c6`, with Sunset's hook patches: fork `9defaa0`).
 
 ![Sunset's click menu with the Combat, Movement, Player, Render, World and Client panels](docs/images/gui-overview.png)
 
@@ -59,7 +59,8 @@ working after Horizon removes a Nightly (or, since 24 Nov 2026, its whole GitHub
 
 | Sunset | Horizon |
 | --- | --- |
-| **2.1.1** (current) | main of 23 Nov 2026, `2e7d2c6`, with Sunset's hook patches (fork `9defaa0`) |
+| **2.1.2** (current) | main of 23 Nov 2026, `2e7d2c6`, with Sunset's hook patches (fork `9defaa0`) |
+| 2.1.1 | main of 23 Nov 2026, `2e7d2c6`, with Sunset's hook patches (fork `9defaa0`) |
 | 2.1.0 | main of 23 Nov 2026, `2e7d2c6`, with Sunset's hook patches (fork `9defaa0`) |
 | 2.0.0 | Nightly 2026-11-18, `0b14f8a` |
 | 1.2.1 | Nightly 2026-11-13, `9f42064` |
@@ -577,7 +578,8 @@ replaceable Ore Sim mining engine ([baritone-engine](client/baritone-engine/NOTI
 licence texts and notices ship unchanged in Sunset's package. See [source and replacement](client/docs/baritone.md).
 
 The Sunset launcher is built on [GPUI](https://github.com/zed-industries/zed) ([gpui-fast](https://github.com/longbridge/gpui-fast),
-Apache-2.0). It also uses MIT and Apache-2.0 crates (ureq and rustls, minisign-verify, ruzstd, tar, sha2 and png) and
+Apache-2.0); its Windows renderer, gpui-fast-windows, is a copy changed to compile its shaders from source built into
+the launcher ([launcher/vendor](launcher/vendor/README.md)). It also uses MIT and Apache-2.0 crates (ureq and rustls, minisign-verify, ruzstd, tar, sha2 and png) and
 draws its text in Inter (OFL).
 
 The Sidebar menu's icons are from [Lucide](https://lucide.dev) (ISC, [licence](client/sunset/assets/sunset/licenses/isc-lucide.txt)).
