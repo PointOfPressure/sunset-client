@@ -114,8 +114,8 @@ struct Job {
     revision: Option<i32>,
 }
 
-// Auto Totem (Offhand's Item Totem): while the offhand holds no totem and the main inventory or
-// hotbar has one, one swap-with-offhand click on it (the first, or a random one with Random slot) in your inventory:
+// Auto Totem (Offhand's Item Totem): prefer the hotbar. In play, select the totem, swap hands, and restore the slot.
+// Otherwise use a swap-with-offhand click on the first totem (or a random one with Random slot) in your inventory:
 // the one open, else one opened for it (Open inventory; closed again with Close inventory), or with Silent open the
 // inventory clicked with no screen, the look the server has held and your move keys and clicks held until a Silent
 // move delay after it ends. Inventory only waits for you to open it. Each step waits a Totem delay, and a click waits
@@ -674,12 +674,20 @@ fn totem_step(game: &mut Game<'_>, m: &Module, t: &mut Totem, now: Instant) -> b
     if t.stall.as_ref().is_some_and(|c| *c == contents(game)) || is_totem(&game.offhand) {
         return wind_down(game, m, t, now);
     }
-    let sources: Vec<usize> = (9..36).chain(0..9).filter(|&i| is_totem(&game.inventory[i]) && !super::sunset_loadouts::locked(i)).collect();
-    if sources.is_empty() {
+    let locked = super::sunset_loadouts::locked_slots();
+    let totems: Vec<_> = (0..36).filter(|&i| !locked[i] && is_totem(&game.inventory[i])).collect();
+    let hotbar = totems.partition_point(|&slot| slot < 9);
+    let sources = if hotbar == 0 { &totems[..] } else { &totems[..hotbar] };
+    let Some(&first) = sources.first() else {
         return wind_down(game, m, t, now);
+    };
+    let in_inventory = screen || t.silent;
+    if !in_inventory && m.b("Inventory only") {
+        return false;
     }
-    if !(screen || t.silent) {
-        if m.b("Inventory only") || !m.b("Open inventory") {
+    let hand_swap = !in_inventory && first < 9;
+    if !in_inventory && !hand_swap {
+        if !m.b("Open inventory") {
             return false;
         }
         if m.b("Silent open") {
@@ -697,13 +705,22 @@ fn totem_step(game: &mut Game<'_>, m: &Module, t: &mut Totem, now: Instant) -> b
     if game.carried.is_some() {
         return false;
     }
-    if !server_still(game) {
+    if in_inventory && !server_still(game) {
         t.settling = true;
         return false;
     }
-    let source = if m.b("Random slot") { sources[(t.next() % sources.len() as u64) as usize] } else { sources[0] };
+    let source = if m.b("Random slot") { sources[(t.next() % sources.len() as u64) as usize] } else { first };
     let (expected, revision) = (stack(game, source), super::remote::sunset_combat_remote::container_state(game));
-    if !swap_to_offhand(game, source) {
+    if hand_swap {
+        if !plain(game) || !control::claim(INV) {
+            return false;
+        }
+        let selected = game.selected;
+        sunset::hold(game, source);
+        game.remote_swap_hands();
+        sunset::hold(game, selected);
+        control::release(INV);
+    } else if !swap_to_offhand(game, source) {
         return false;
     }
     t.pending = Some(Pending { slot: source, expected, revision, menu: container, deadline: now + Duration::from_millis(1500) });

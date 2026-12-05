@@ -6774,6 +6774,67 @@ def _():
                 f"no screen {silent} (screens {sorted(str(x) for x in screens)})")
 
 
+@test("Offhand (hotbar totem without opening inventory)")
+def _():
+    reset()
+    setting("offhand", "item", "Totem")
+    setting("offhand", "random slot", "false")
+    # If the module opens a screen it will stay open, even if the swap happens between our observations.
+    setting("offhand", "close inventory", "false")
+    slot(2, "diamond_pickaxe")
+    ctl("key", "3", "tap")
+    selected = state()["selected"]
+    cmd("item replace entity @s weapon.offhand with shield",
+        "item replace entity @s inventory.0 with totem_of_undying")
+    slot(8, "totem_of_undying")
+    only("offhand")
+    wait(28)
+    played = state().get("screen") == "playing"
+    hotbar_first = (offhand() == "minecraft:totem_of_undying"
+                    and check("execute if items entity @s hotbar.8 minecraft:shield")
+                    and check("execute if items entity @s inventory.0 minecraft:totem_of_undying"))
+    restored = state()["selected"] == selected and held().get("item") == "minecraft:diamond_pickaxe"
+    if not played:
+        ctl("close")
+    only()
+
+    # The selected totem works with auto-open off; a locked hotbar totem stays in place.
+    setting("offhand", "open inventory", "false")
+    setting("loadouts", "locked slots", "1")
+    cmd("item replace entity @s weapon.offhand with shield")
+    slot(8, "air")
+    slot(0, "totem_of_undying")
+    slot(2, "totem_of_undying")
+    only("loadouts", "offhand")
+    wait(28)
+    selected_source = (state()["selected"] == selected and offhand() == "minecraft:totem_of_undying"
+                       and held().get("item") == "minecraft:shield"
+                       and check("execute if items entity @s hotbar.0 minecraft:totem_of_undying"))
+    only()
+
+    # With only a locked hotbar totem and auto-open off, wait. With Inventory only, wait even for an unlocked totem.
+    cmd("item replace entity @s weapon.offhand with air")
+    slot(2, "air")
+    only("loadouts", "offhand")
+    wait(20)
+    locked = not offhand() and state().get("screen") == "playing"
+    # Keep the slot locked until Offhand is off so it cannot equip the totem between toggles.
+    toggle("offhand", False)
+    toggle("loadouts", False)
+    setting("offhand", "inventory only", "true")
+    only("offhand")
+    wait(20)
+    waited = not offhand()
+    ctl("open-inventory")
+    wait(22)
+    manual = offhand() == "minecraft:totem_of_undying" and state().get("screen") == "inventory"
+    ctl("close")
+    only()
+    results = dict(hotbar_first=hotbar_first, stayed_in_play=played, restored=restored, selected_source=selected_source,
+                   locked=locked, inventory_only_waited=waited, manual_inventory=manual)
+    return all(results.values()), str(results)
+
+
 def old_profile(name, lines, mod):
     """Loads a profile with these lines (as an older Sunset saved them): what .modules, .binds and .settings of `mod`
     say after; the settings before come back after."""

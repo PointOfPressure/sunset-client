@@ -10,6 +10,9 @@ section of the version they build into the signed manifest, and the launcher sho
 
 ## Unreleased
 
+### Fixed
+- Auto Totem now equips an unlocked hotbar totem without opening the inventory and returns to the slot you were holding.
+
 ## 2.1.2
 
 ### Fixed
