@@ -10,6 +10,9 @@ section of the version they build into the signed manifest, and the launcher sho
 
 ## Unreleased
 
+### Changed
+- Kill Aura's and Scaffold's presets hold their settings: while one is picked, the settings it sets are hidden in the menu, and changing one another way (`.set`, a plugin, an older profile) switches the Preset to Custom, keeps your value and says so in the chat (by vs.)
+
 ## 2.1.2
 
 ### Fixed

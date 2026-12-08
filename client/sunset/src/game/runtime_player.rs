@@ -119,7 +119,8 @@ pub(super) fn scaffold_item(game: &Game<'_>, m: &Module, slot: usize) -> bool {
 }
 
 // Scaffold's presets: settings of its modes made for one style, filled in when the Preset is picked by hand
-// (State::fill_picked_presets; a profile load keeps its own, and a change you made afterwards stays). Speedbridge is Legit's edge sneaking at its quickest; Blatant is Normal
+// (State::fill_picked_presets) and held while picked (locked_by_preset: hidden in the menu; a profile load or a later
+// change that isn't the preset's keeps its values and makes the Preset Custom). Speedbridge is Legit's edge sneaking at its quickest; Blatant is Normal
 // with snap rotations, no ray cast, sprint kept, a reach ahead and fast tower while moving. Neither adds an algorithm.
 pub(super) const SCAFFOLD_PRESETS: [(&str, &[(&str, &str)]); 2] = [
     ("Speedbridge", &[("Mode", "Legit"), ("Shortest sneak delay (ms)", "0"), ("Longest sneak delay (ms)", "50")]),

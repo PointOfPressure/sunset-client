@@ -30,6 +30,8 @@ pub(super) struct State {
     pub(super) inputs: Inputs,
     // Each preset choice as last seen, by module name: fill_picked_presets.
     pub(super) presets_seen: Vec<(&'static str, &'static str)>,
+    // A locked preset made Custom by a change (fill_picked_presets): said in the chat by the tick.
+    pub(super) preset_lines: Vec<String>,
     pub(super) friends: Vec<String>,
     // The config file as read: modules a plugin registers later take their saved settings from it.
     raw: String,
@@ -166,6 +168,7 @@ impl State {
             binding: None,
             inputs: Inputs::default(),
             presets_seen: Vec::new(),
+            preset_lines: Vec::new(),
             friends: Vec::new(),
             raw: String::new(),
             plugin_defaults: Vec::new(),
@@ -523,6 +526,17 @@ impl State {
                 }
             };
             if before == now {
+                // A locked preset still holding: one of its settings changed elsewhere (.set, a plugin, a profile
+                // saved after a change) makes it Custom, keeping the change, so the Preset never names settings
+                // that are not its own.
+                if let Some(field) = self.module(name).and_then(off_preset) {
+                    Self::set_field(&mut self.modules, &format!("{}.{}", norm(name), norm(choice)), "Custom");
+                    if let Some(seen) = self.presets_seen.iter_mut().find(|seen| seen.0 == name) {
+                        seen.1 = "Custom";
+                    }
+                    self.preset_lines.push(format!("{name}: {field} isn't the {now} preset's, so Preset is Custom now and its settings show again."));
+                    filled = true;
+                }
                 continue;
             }
             let id = norm(name);
@@ -1049,6 +1063,32 @@ fn kept_as(id: &str, s: &Setting) -> String {
 // The modules whose choice fills in other settings (a preset), and that choice.
 const PRESET_CHOICES: [(&str, &str); 4] =
     [("Scaffold", "Preset"), ("Kill Aura", "Preset"), ("Inventory Manager", "Preset"), ("Auto Sign", "Anticheat")];
+
+// The settings a picked Kill Aura or Scaffold preset holds (none with Custom, nor for other modules): the menu hides
+// them while it is picked, and a change made to one elsewhere makes the Preset Custom (State::fill_picked_presets).
+// Inventory Manager's presets have their own rows (setting_visible); Auto Sign's Anticheat only fills in once.
+pub(super) fn locked_by_preset(m: &Module) -> &'static [(&'static str, &'static str)] {
+    let table: &'static [(&'static str, &'static [(&'static str, &'static str)])] = match m.name {
+        "Kill Aura" => &super::sunset_aura::PRESETS,
+        "Scaffold" => &SCAFFOLD_PRESETS,
+        _ => return &[],
+    };
+    let preset = m.p("Preset");
+    table.iter().find(|p| p.0 == preset).map_or(&[], |p| p.1)
+}
+
+// The first setting a picked preset holds that no longer has the preset's value.
+pub(super) fn off_preset(m: &Module) -> Option<&'static str> {
+    locked_by_preset(m)
+        .iter()
+        .find(|(field, value)| {
+            m.setting(field).is_some_and(|s| {
+                let mut wanted = s.clone();
+                wanted.parse(value) && wanted.stored() != s.stored()
+            })
+        })
+        .map(|&(field, _)| field)
+}
 
 // What picking `preset` in module `id` fills in, as config fields and values.
 pub(super) fn preset_fields(id: &str, preset: &str) -> Vec<(String, String)> {

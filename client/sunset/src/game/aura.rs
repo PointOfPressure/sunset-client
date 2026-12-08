@@ -20,7 +20,7 @@ use std::sync::atomic::Ordering;
 
 pub(super) fn defaults() -> Vec<Module> {
     vec![
-        Module::new("Kill Aura", Category::Combat, "Attacks nearby entities. Pick the server's combat first: 1.8 or 1.9+. 1.8 AutoBlock is experimental and requires translated sword use.")
+        Module::new("Kill Aura", Category::Combat, "Attacks nearby entities. Pick the server's combat first: 1.8 or 1.9+. A Preset sets its own targeting, aim and range and hides those settings; Custom shows them all. 1.8 AutoBlock is experimental and requires translated sword use.")
             // The menu shows these in sections (General, Targeting, Rotations, Timing, Inventory, Blocking, Movement);
             // saved settings go by name. Orders that matter on loading: Max targets before Attack mode, the Shield alias
             // before AutoBlock and AutoBlock before Shield block (set_field).
@@ -29,7 +29,8 @@ pub(super) fn defaults() -> Vec<Module> {
             // a click rate, the swing before the hit, reach to the target's middle line, the look the server has, a
             // sword block. 1.9+: the attack cooldown, the swing after the hit, reach to the box, a shield.
             .pick("Version", &["1.9+", "1.8"])
-            // Settings for a way of fighting, filled in when picked (preset); Custom leaves them.
+            // Settings for a way of fighting, filled in when picked and held while picked (hidden in the menu; a
+            // change to one elsewhere makes it Custom: State::fill_picked_presets). Custom leaves them.
             .pick("Preset", &["Custom", "HvH", "Blatant", "Ghost"])
             // Range: who it may target and track. Attack range: how far a hit may go (the server's reach: Horizon's,
             // vanilla's, takes 3 blocks to the target's box).
@@ -1166,8 +1167,9 @@ fn observe_hits(game: &Game<'_>) {
     });
 }
 
-// Kill Aura's presets: real settings for a way of fighting, filled in when picked by hand (State::fill_picked_presets;
-// a profile load keeps its own, and a change made afterwards stays). HvH: one locked target, Smart priority, Adaptive aim at a dynamic point with adaptive
+// Kill Aura's presets: real settings for a way of fighting, filled in when picked by hand and held while picked
+// (State::fill_picked_presets, locked_by_preset: the menu hides them; a profile load or a change made afterwards that
+// isn't the preset's keeps its values and makes the Preset Custom). HvH: one locked target, Smart priority, Adaptive aim at a dynamic point with adaptive
 // prediction. Blatant: fast switching and snapping at the nearest point, at full range. Ghost: only while you click,
 // within a narrow field of view, slow adaptive turns.
 pub(super) const PRESETS: [(&str, &[(&str, &str)]); 3] = [

@@ -1357,13 +1357,15 @@ mod preset_load_tests {
         state
     }
 
-    // Coming from Custom, a profile with Scaffold on Blatant keeps its own Movement correction and Same Y (both in
-    // Blatant) and Keep Y (in no preset); a later pick by hand still fills Blatant in, and Keep Y is left alone.
+    // Coming from Custom, a profile with Scaffold on Blatant but its own Movement correction and Same Y (both in
+    // Blatant) keeps them and becomes Custom, Keep Y (in no preset) too; a later pick by hand still fills Blatant in,
+    // Keep Y is left alone, and a change to a Blatant setting after it makes it Custom again.
     #[test]
     fn scaffold_profile_load_keeps_its_settings_and_a_hand_pick_fills_in() {
         let mut state = running();
         state.load_profile("scaffold.preset=Blatant\nscaffold.movementcorrection=Off\nscaffold.samey=On\nscaffold.keepy=Off\nscaffold.expand=4\n");
-        assert!(!state.fill_picked_presets());
+        assert!(state.fill_picked_presets(), "settings that aren't Blatant's make it Custom");
+        assert_eq!(stored(&state, "Scaffold", "Preset"), "Custom");
         assert!(!state.fill_picked_presets(), "nor on a later frame");
         assert_eq!(stored(&state, "Scaffold", "Movement correction"), "Off");
         assert_eq!(stored(&state, "Scaffold", "Same Y"), "On");
@@ -1377,9 +1379,10 @@ mod preset_load_tests {
         assert_eq!(stored(&state, "Scaffold", "Movement correction"), "Silent");
         assert_eq!(stored(&state, "Scaffold", "Same Y"), "Off");
         assert_eq!(stored(&state, "Scaffold", "Keep Y"), "Off");
+        assert!(!state.fill_picked_presets(), "a filled-in preset holds");
         State::set_field(&mut state.modules, "scaffold.samey", "On");
-        assert!(!state.fill_picked_presets(), "a change after the pick stays");
-        assert_eq!(stored(&state, "Scaffold", "Same Y"), "On");
+        assert!(state.fill_picked_presets(), "a change after the pick stays and makes it Custom");
+        assert_eq!((stored(&state, "Scaffold", "Same Y"), stored(&state, "Scaffold", "Preset")), ("On".into(), "Custom".into()));
         // One preset to another by hand: Speedbridge's own fields.
         State::set_field(&mut state.modules, "scaffold.preset", "Speedbridge");
         assert!(state.fill_picked_presets());
@@ -1392,13 +1395,36 @@ mod preset_load_tests {
         for on in [false, true] {
             let mut state = running();
             state.load_text(&format!("killaura.on={on}\nkillaura.preset=Ghost\nkillaura.range=5\nkillaura.targetfov=180\n"));
-            assert!(!state.fill_picked_presets());
+            assert!(state.fill_picked_presets(), "a Range that isn't Ghost's makes it Custom");
+            assert_eq!(stored(&state, "Kill Aura", "Preset"), "Custom");
             assert_eq!(stored(&state, "Kill Aura", "Range"), "5");
             assert_eq!(stored(&state, "Kill Aura", "Target FOV"), "180");
             State::set_field(&mut state.modules, "killaura.preset", "HvH");
             assert!(state.fill_picked_presets(), "a pick with Kill Aura {}", if on { "on" } else { "off" });
             assert_eq!((stored(&state, "Kill Aura", "Range"), stored(&state, "Kill Aura", "Rotation mode")), ("6".into(), "Adaptive".into()));
             assert_eq!(stored(&state, "Kill Aura", "Target FOV"), "180", "HvH leaves Target FOV");
+            // Picked, HvH holds its settings: hidden in the menu, Target FOV (not HvH's) still shown.
+            assert!(!state.fill_picked_presets(), "HvH holds");
+            let m = state.module("Kill Aura").unwrap();
+            let shown = |name: &str| m.setting_visible(m.settings.iter().position(|s| s.name == name).unwrap());
+            assert!(!shown("Range") && !shown("Attack mode") && shown("Target FOV") && shown("Version"));
+        }
+    }
+
+    // Every Kill Aura and Scaffold preset holds what it fills in; Custom holds nothing.
+    #[test]
+    fn locked_presets_hold_what_they_fill_in() {
+        for (module, presets) in [("Kill Aura", &super::super::sunset_aura::PRESETS[..]), ("Scaffold", &SCAFFOLD_PRESETS[..])] {
+            for (preset, fields) in presets {
+                let mut state = running();
+                State::set_field(&mut state.modules, &format!("{}.preset", norm(module)), preset);
+                assert!(state.fill_picked_presets(), "{module} {preset}");
+                assert_eq!(off_preset(state.module(module).unwrap()), None, "{module} {preset}");
+                assert!(!state.fill_picked_presets(), "{module} {preset} holds");
+                assert_eq!(locked_by_preset(state.module(module).unwrap()).len(), fields.len());
+            }
+            let state = running();
+            assert!(locked_by_preset(state.module(module).unwrap()).is_empty(), "{module}: Custom holds nothing");
         }
     }
 
@@ -1430,8 +1456,11 @@ mod preset_load_tests {
         let mut saved = State::new();
         let mut changed = 0;
         for m in &mut saved.modules {
+            // Kill Aura's and Scaffold's presets stay Custom: a preset picked over settings that aren't its own
+            // becomes Custom (locked_presets_hold_what_they_fill_in and the load tests above).
+            let locked = matches!(m.name, "Kill Aura" | "Scaffold");
             // ClickGUI's Friends is the friends list shown as a setting: the config keeps the list on its own line.
-            for s in m.settings.iter_mut().filter(|s| s.name != "Friends") {
+            for s in m.settings.iter_mut().filter(|s| s.name != "Friends" && !(locked && s.name == "Preset")) {
                 let value = match &s.value {
                     Value::Bool(b) => (!b).to_string(),
                     Value::Num { v, min, max, .. } if min < max => (if (v - max).abs() > 1e-9 { *max } else { *min }).to_string(),

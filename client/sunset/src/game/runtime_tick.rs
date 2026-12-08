@@ -210,6 +210,10 @@ pub(super) fn pre_tick(game: &mut Game<'_>) {
     if with(State::fill_picked_presets) {
         save(game);
     }
+    // In the chat even with Notifications off: the change came from a command, a plugin or a load a frame ago.
+    for line in with(|s| std::mem::take(&mut s.preset_lines)) {
+        chat_line(game, &line);
+    }
     // Scaffold's Legit and Godbridge sneak, turn and click before the game's tick moves you.
     let bridging = get("Scaffold")
         .filter(|m| m.on && matches!(m.p("Mode"), "Legit" | "Godbridge") && !scaffold_paused(m, on("Kill Aura") && super::sunset_aura::engaged(), super::sunset_lag::hold_of(&mods).is_some()))

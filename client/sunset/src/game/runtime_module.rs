@@ -314,6 +314,10 @@ impl Module {
 
     pub(super) fn setting_visible(&self, j: usize) -> bool {
         let name = self.settings[j].name;
+        // A picked Kill Aura or Scaffold preset holds these: they show again with Preset Custom.
+        if locked_by_preset(self).iter().any(|&(field, _)| field == name) {
+            return false;
+        }
         let advanced = self.b("Advanced");
         match self.name {
             "Ore Sim" if matches!(name, "Database fetch" | "Cracker threads") => self.p("Seed source") == "Auto-crack",
