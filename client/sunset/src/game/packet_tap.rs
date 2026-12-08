@@ -494,6 +494,12 @@ pub fn seen(serial: u64, events: &[Item]) {
             }
             _ => {}
         }
+        // Streamer Mode: whose skin each player-list entry came with, as it arrives (a new connection forgets them).
+        match event {
+            Event::Joined { .. } => crate::game::sunset_streamer_mode::joined(),
+            Event::Packet(p) => crate::game::sunset_streamer_mode::packet(p),
+            _ => {}
+        }
         scan_seen(event, scan_active);
         debug_seen(event);
         crate::game::sunset_radar::locator_seen(event);

@@ -33,6 +33,26 @@ pub fn set(names: Option<HashMap<String, String>>) {
     }
 }
 
+// One more name to hide (lower case), at once (a player the chat just named), while Streamer Mode is on.
+pub fn add(name: String, shown: String) {
+    if !ON.load(Ordering::Acquire) || name.len() > LONGEST {
+        return;
+    }
+    let mut slot = NAMES.write().unwrap_or_else(|e| e.into_inner());
+    let Some(current) = slot.as_ref() else {
+        return;
+    };
+    if current.contains_key(&name) {
+        return;
+    }
+    let mut names = HashMap::clone(current);
+    LENGTHS.fetch_or(1 << name.len(), Ordering::AcqRel);
+    names.insert(name, shown);
+    *slot = Some(Arc::new(names));
+    drop(slot);
+    horizon_client::text::display_changed();
+}
+
 fn names() -> Option<Arc<HashMap<String, String>>> {
     if !ON.load(Ordering::Acquire) || INSIDE.with(Cell::get) {
         return None;
@@ -256,6 +276,10 @@ fn chat_line(text: ::sunset_core::bridge::Ptr) {
     // SAFETY: Chat::add's hook passes its `&mut Text`, valid and not otherwise borrowed for this call.
     #[allow(unsafe_code)]
     let text = unsafe { &mut *(text as *mut Text) };
+    // The players the line names in its styles (a hover, an insertion, a /msg suggestion) are hidden first.
+    if ON.load(Ordering::Acquire) {
+        crate::game::sunset_streamer_mode::chat_line(text);
+    }
     if let Some(shown) = protect(text) {
         *text = shown;
     }

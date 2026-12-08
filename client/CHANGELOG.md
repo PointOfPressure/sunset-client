@@ -11,6 +11,7 @@ section of the version they build into the signed manifest, and the launcher sho
 ## Unreleased
 
 ### Changed
+- **Streamer Mode tells players from NPCs and tab-list fillers: names and lines such as "Shop" or "Ping: 23ms" no longer turn into "Player 7" everywhere. Players confirmed by their ids and skins, and listed entries it can't confirm, stay hidden; players the chat names (another server's chat, someone not on the list) are hidden too. The Debug Report says how it judged the list (by vs.)**
 - Kill Aura's and Scaffold's presets hold their settings: while one is picked, the settings it sets are hidden in the menu, and changing one another way (`.set`, a plugin, an older profile) switches the Preset to Custom, keeps your value and says so in the chat (by vs.)
 
 ## 2.1.2

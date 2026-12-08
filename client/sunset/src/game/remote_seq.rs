@@ -148,29 +148,38 @@ pub(crate) fn staff_names(game: &Game<'_>, names: &str, ranks: &str) -> Vec<Stri
     })
 }
 
-// Streamer Mode: your names (your profile's, and the last word of your listed display name, a nickname, when it is
-// not your profile name) and everyone else's the same way from the server's player list, with the players in the world.
-pub(crate) fn player_names(game: &Game<'_>) -> (Vec<String>, Vec<String>) {
+// Streamer Mode: one entry of the server's player list, or a player in the world (entity) with no entry.
+pub(crate) struct RosterEntry {
+    pub uuid: u128,
+    pub name: String,
+    // The tab list's display name as plain text, when it has one (a nickname may be in it).
+    pub display: Option<String>,
+    // Shown on the tab list (a player-list entry the server lists).
+    pub listed: bool,
+    // Yours (your profile's entry).
+    pub own: bool,
+}
+
+// Streamer Mode: your profile name and the player list's entries, then the players in the world that have no entry.
+pub(crate) fn roster(game: &Game<'_>) -> (Option<String>, Vec<RosterEntry>) {
     let Some(r) = game.remote.as_ref() else {
-        return (Vec::new(), Vec::new());
+        return (None, Vec::new());
     };
-    let mut own = vec![r.profile_name.clone()];
-    let mut others = Vec::new();
-    for t in r.tab_players.values() {
-        let list = if t.uuid == r.profile { &mut own } else { &mut others };
-        list.push(t.name.clone());
-        let shown = t.display_name.as_ref().map(horizon_client::scoreboard::comp_text).map(|text| text.plain());
-        // A display name that shows the profile name is no nickname ("[VIP] Notch", "Notch [AFK]").
-        let nick = shown.as_deref().and_then(|plain| {
-            let words: Vec<&str> = plain.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
-            (!words.iter().any(|w| w.eq_ignore_ascii_case(&t.name))).then(|| words.last().copied()).flatten()
-        });
-        if let Some(nick) = nick {
-            list.push(nick.to_owned());
+    let mut out: Vec<RosterEntry> = r.tab_players.values().map(|t| RosterEntry {
+        uuid: t.uuid,
+        name: t.name.clone(),
+        display: t.display_name.as_ref().map(horizon_client::scoreboard::comp_text).map(|text| text.plain()),
+        listed: r.listed.contains(&t.uuid),
+        own: t.uuid == r.profile,
+    }).collect();
+    for (id, name) in &r.level_player_names {
+        let uuid = r.level_players.get(id).copied().unwrap_or(0);
+        if uuid != 0 && r.tab_players.contains_key(&uuid) {
+            continue;
         }
+        out.push(RosterEntry { uuid, name: name.clone(), display: None, listed: false, own: uuid != 0 && uuid == r.profile });
     }
-    others.extend(r.level_player_names.values().cloned());
-    (own, others)
+    (Some(r.profile_name.clone()), out)
 }
 
 // Streamer Mode: what changes when a player joins, leaves or appears in the world (cheap enough for every frame).
