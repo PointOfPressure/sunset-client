@@ -159,3 +159,197 @@
              "Auto Sign" => super::sunset_auto_sign::visible(self, name),
              "Auto Sell" => match name {
                  "Shop command" | "Shop title" | "Stacks per visit" => self.p("Mode") == "Shop",
+--- a/src/game/runtime_commands.rs
++++ b/src/game/runtime_commands.rs
+@@ -46,7 +46,6 @@
+     (".set <module> <setting> <value>", "change a setting"),
+     (".vanish debug", "show passive AntiVanish HorizonSMP evidence diagnostics"),
+     (".staffcheck [test [x y z]]", "what explained the pushes Anti Vanish's Staff check saw; test sends it a fake one"),
+-    (".seed [status|auto|clear|restart|seed text]", "Ore Sim's seed, automatic discovery and progress; manual text always wins"),
+     (".movementpreset <subtle|balanced|aggressive>", "apply explicit movement settings"),
+     (".bind <module> <key|mouse4|none>", "bind a key or mouse button to a module"),
+     (".binds", "list the binds"),
+@@ -69,7 +68,7 @@
+     (".mine <block> [count]|stop", "walk to the nearest uncovered blocks of a kind (diamond, iron, log, a block id) within 32 and break them; a movement key stops it, a screen holds it"),
+     (".excavate <x1> <y1> <z1> <x2> <y2> <z2>|stop", "dig out every block in a box (up to 64 a side) from the top down with what you hold; blocks over a drop or beside lava or water are left; a movement key stops it, a screen holds it"),
+     (".highway <width> [height] [length] [rails] [nofloor]|stop", "dig a straight tunnel the way you face (1-5 wide, 2-5 high), fill holes in its floor from the hotbar and walk on; lava or water ends it, a movement key stops it, a screen holds it"),
+-    (".b / .baritone status|goto|mine|stop|off|targets|help", "Full Baritone and bounded visible/Ore Sim mining, bundled with Sunset"),
++    (".b / .baritone status|goto|mine|stop|off|targets|help", "Baritone commands and visible-block mining"),
+ ];
+
+ // Every module off and their pending work dropped (Panic, and the plugin API's stop_everything).
+@@ -171,7 +170,6 @@
+         if !native_input.0.contains(&k) { game.keys.remove(&k); }
+     }
+     super::sunset_server_scan::disabled();
+-    ::sunset_core::client_brand::clear();
+     super::agent::sunset_goto::cancel(game, "stopped by Panic");
+     super::sunset_gui_move::shutdown(game);
+     combat_cleanup(game);
+@@ -220,11 +218,8 @@
+     super::sunset_sound_detector::tick(game, None);
+     super::sunset_gear::tick(game, &[]);
+     super::sunset_new_chunks::tick(game, &[]);
+-    super::sunset_seedcracker::stop();
+-    super::sunset_ore_sim::stop();
+     super::sunset_hud_bars::tick(game, &[], false);
+     super::sunset_hud_bars::chat_closed();
+-    super::sunset_streamer_mode::frame(game);
+     if let Some((yaw, pitch)) = restore {
+         game.yaw = yaw;
+         game.pitch = pitch;
+@@ -537,44 +532,37 @@
+     true
+ }
+
+-// Setting edits shared by the command and config compatibility tests. Automatic results never use this path.
+-pub(super) fn seed_settings(state: &mut State, text: &str) {
+-    match text.to_ascii_lowercase().as_str() {
+-        "auto" => {
+-            State::set_field(&mut state.modules, "oresim.seed", "");
+-            State::set_field(&mut state.modules, "oresim.seedsource", "Auto-crack");
+-        }
+-        "clear" => State::set_field(&mut state.modules, "oresim.seed", ""),
+-        _ => {
+-            State::set_field(&mut state.modules, "oresim.seed", text);
+-            State::set_field(&mut state.modules, "oresim.seedsource", "Manual");
+-        }
+-    }
+-}
+-
+-fn seed_command(game: &mut Game<'_>, args: &[&str]) {
+-    let text = args.join(" ");
+-    match text.to_ascii_lowercase().as_str() {
+-        "" | "status" => {}
+-        "restart" => {
+-            super::sunset_baritone::source_changed(game);
+-            super::sunset_seedcracker::restart();
+-            super::sunset_ore_sim::stop();
+-            say(game, "Ore Sim seed: automatic observations cleared; the next eligible tick starts a fresh run. Manual text is unchanged.");
+-            return;
+-        }
+-        _ => {
+-            super::sunset_baritone::source_changed(game);
+-            with(|s| seed_settings(s, &text));
+-            super::sunset_seedcracker::stop();
+-            super::sunset_ore_sim::stop();
+-            save(game);
+-        }
+-    }
+-    let module = with(|s| s.module(super::sunset_ore_sim::NAME).cloned());
+-    if let Some(module) = module {
+-        for line in super::sunset_ore_sim::status(game, &module) { say(game, &line); }
+-    }
++thread_local! {
++    static RELOG: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
++}
++
++fn retry_line<'a>(game: &'a mut Game<'_>) -> Option<&'a mut Option<String>> {
++    use sunrise_client::{multiplayer::Screen, title::Mode};
++    match &mut game.title.as_mut()?.mode {
++        Mode::Multiplayer(Screen::Disconnected { retry, .. }) => Some(retry),
++        _ => None,
++    }
++}
++
++// Keep the address in the game's own one-shot retry slot. Back and a new
++// connection clear the offer, so a stale deadline cannot reconnect later.
++pub(crate) fn wait_for_relog(game: &mut Game<'_>) -> bool {
++    let Some(at) = RELOG.take() else { return false };
++    if game.retry_due.is_none() {
++        return false;
++    }
++    if !::sunset_core::lifecycle::RUNTIME.running() {
++        game.retry_due = None;
++        return false;
++    }
++    let Some(Some(line)) = retry_line(game) else { return false };
++    let remaining = at.saturating_duration_since(std::time::Instant::now());
++    if remaining.is_zero() {
++        return false;
++    }
++    *line = format!("Rejoining in {:.1} s", remaining.as_secs_f64());
++    RELOG.set(Some(at));
++    true
+ }
+
+ fn relog_command(game: &mut Game<'_>, args: &[&str]) {
+@@ -586,21 +574,21 @@
+         say(game, "Usage: .relog [delay seconds] (a finite non-negative duration).");
+         return;
+     };
+-    let Some(remote) = game.remote.as_ref().filter(|_| game.integrated.is_none() && !game.realm_session) else {
++    let Some(server) = game.last_connection.clone().filter(|_| {
++        game.remote.is_some() && game.integrated.is_none() && !game.realm_session
++    }) else {
+         say(game, "Relog needs an active multiplayer server connection (not single player or Realms).");
+         return;
+-    };
+-    let retry = sunrise_client::reconnect::Retry {
+-        address: remote.session.address.clone(), name: remote.session.name.clone(),
+-        lan: game.server_is_lan(), at, attempt: 1,
+     };
+     if let Err(error) = game.leave_server(Some("Rejoining the server.".into())) {
+         say(game, &format!("Relog could not leave: {error}"));
+         return;
+     }
+-    // Use Horizon's existing countdown, Back button and reconnect path. No module,
+-    // saved timer, background loop or automatic-reconnect preference is added.
+-    game.offer_reconnect(Some(retry));
++    if let Some(line) = retry_line(game) {
++        *line = Some("Rejoining the server.".into());
++        game.retry_due = Some(server);
++        RELOG.set(Some(at));
++    }
+ }
+
+ pub(super) fn run(game: &mut Game<'_>, args: &[&str]) {
+@@ -618,7 +606,7 @@
+     };
+     match cmd.as_str() {
+         "relog" => relog_command(game, &args[1..]),
+-        "seed" => seed_command(game, &args[1..]),
++        "seed" => say(game, "Ore Sim requires the Horizon world generation hook."),
+         "auradebug" => say(game, &super::sunset_aura::diagnostics()),
+         "elytratarget" => say(game, &super::sunset_elytra_target::diagnostics()),
+         "antibotdebug" => {
+@@ -750,25 +738,19 @@
+                     let m = &mut s.modules[i];
+                     let setting = &mut m.settings[at];
+                     let alias = m.name == "Kill Aura" && setting.name == "Shield";
+-                    let seed_changed = m.name == "Ore Sim" && matches!(setting.name, "Seed" | "Seed source" | "Database fetch" | "Cracker threads");
+                     let parsed = setting.parse(value);
+                     let shown = setting.shown();
+                     if parsed && alias {
+                         let on = m.b("Shield").to_string();
+                         if let Some(s) = m.settings.iter_mut().find(|s| s.name == "Shield block") { s.parse(&on); }
+                     }
+-                    Some((parsed, shown, seed_changed))
++                    Some((parsed, shown))
+                 })
+             });
+             match result {
+                 None => say(game, "No such setting. Try .settings <module>"),
+-                Some((false, shown, _)) => say(game, &format!("Could not read {value}. Now {shown}")),
+-                Some((true, shown, seed_changed)) => {
+-                    if seed_changed {
+-                        super::sunset_baritone::source_changed(game);
+-                        super::sunset_seedcracker::stop();
+-                        super::sunset_ore_sim::stop();
+-                    }
++                Some((false, shown)) => say(game, &format!("Could not read {value}. Now {shown}")),
++                Some((true, shown)) => {
+                     save(game);
+                     say(game, &shown);
+                 }
+@@ -845,10 +827,6 @@
+                     s.modules[i].name
+                 });
+                 if name == "Server Scan" { super::sunset_server_scan::disabled(); }
+-                if name == "Ore Sim" {
+-                    super::sunset_seedcracker::stop();
+-                    super::sunset_ore_sim::stop();
+-                }
+                 save(game);
+                 say(game, &format!("{name} reset."));
+             }
