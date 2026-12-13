@@ -89,5 +89,49 @@ class SunriseTests(unittest.TestCase):
                 with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "hook"):
                     check(rows)
 
+    def test_archive_is_reproducible_and_only_contains_mod_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / "Sunset port.smod"
+            mod = sunrise.generate(archive)
+            second = root / "second.smod"
+            sunrise.generate(second)
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).digest(),
+                             hashlib.sha256(second.read_bytes()).digest())
+            with zipfile.ZipFile(archive) as z:
+                files = set(z.namelist())
+                self.assertIsNone(z.testzip())
+                self.assertEqual(tomllib.loads(z.read("sunrise-mod.toml").decode()), mod)
+                self.assertIn(self.pin["sunrise"][:12].encode(), z.read("src/game/debug.rs"))
+                self.assertIn(b"aim::horizon_ticks(", z.read("src/game/aura.rs"))
+                self.assertTrue({"Cargo.toml", "src/lib.rs", "LICENSE"} <= files)
+                self.assertIn("sunrise-mod-api", tomllib.loads(z.read("Cargo.toml").decode())["dependencies"])
+                self.assertTrue(any(f.endswith(".ttf") for f in files))
+                self.assertFalse(any(b"\r\n" in z.read(f) for f in files
+                                     if f.endswith((".rs", ".json", ".txt", ".toml"))))
+                self.assertTrue(all(f.startswith(("src/", "assets/")) or
+                                    f in ("Cargo.toml", "sunrise-mod.toml", "LICENSE") for f in files))
+                self.assertFalse(any(f.endswith((".exe", ".dll", ".so", ".dylib", ".jar")) for f in files))
+                for group, field in (("module", "source"), ("mixin", "helper")):
+                    selected = {r[field] for r in mod["native"][group]}
+                    directory = "src/game/" if group == "module" else "src/mixins/"
+                    self.assertEqual({f for f in files if f.startswith(directory)}, selected)
+                for path in ("src/client_brand.rs", "src/game/session.rs", "src/game/mod_rows.rs",
+                             "src/game/client_spoofer.rs", "src/game/streamer_mode.rs",
+                             "src/game/ore_sim_source.rs"):
+                    self.assertNotIn(path, files)
+                state = z.read("src/game/runtime_state.rs")
+                self.assertNotIn(b"installed.remove", state)
+                self.assertNotIn(b"sunset_session::hide", state)
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                sunrise.generate(archive)
+            self.assertEqual(sunrise.read(sunrise.SOURCE / "horizon-mod.toml"), self.text)
+
+    def test_never_generates_inside_source_trees(self):
+        for root in (sunrise.PORT, sunrise.SOURCE):
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, "outside"):
+                sunrise.generate(root / "forbidden-output")
+
+
 if __name__ == "__main__":
     unittest.main()
