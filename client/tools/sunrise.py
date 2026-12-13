@@ -32,6 +32,16 @@ def rename(text):
     return text.replace("crates/horizon-", "crates/sunrise-")
 
 
+def rust(text):
+    """Crate names and the nightly's explicit side and collision provider."""
+    text = rename(text).replace("horizon-lan", "sunrise-lan").replace("horizon-local", "sunrise-local")
+    text = text.replace("horizon-mods/", "sunrise-mods/").replace(".horizon-mod-data/", ".sunrise-mod-data/")
+    text = text.replace("game.player_entity_collisions()",
+                        "game.entity_collisions(crate::game::collision_source::Mover::Player)")
+    return text.replace("sunrise_client::motion::MotionWorld {\n",
+                        "sunrise_client::motion::MotionWorld {\n            side: &game_side!(game),\n")
+
+
 def unique(rows, kind):
     ids = {r["id"] for r in rows}
     if len(ids) != len(rows):
@@ -149,3 +159,111 @@ def check_plan(path, mod, folder):
             raise ValueError(f"stale planned injection: {name}")
     if expected:
         raise ValueError(f"missing planned injections: {sorted(expected)}")
+
+
+def stage(out, mod, pin):
+    # Limit the package to tracked assets, the core crate and the sources the
+    # generated manifest actually selects. Never pick up local SDKs or builds.
+    native = mod["native"]
+    selected = {row["source"] for row in native["module"]} | {row["helper"] for row in native["mixin"]}
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "src", "assets"], cwd=SOURCE)
+    files = {name for name in tracked.decode("utf-8").split("\0") if name}
+    core = {name for name in files if re.fullmatch(r"src/[^/]+\.rs", name)}
+    skipped = set(pin["skip_sources"])
+    if not skipped <= core or skipped & selected:
+        raise ValueError("inconsistent Sunrise source exclusions")
+    selected |= core - skipped
+    overrides = {f.relative_to(PORT).as_posix() for f in (PORT / "src").rglob("*.rs")}
+    if overrides - selected:
+        raise ValueError(f"unused Sunrise helpers: {sorted(overrides - selected)}")
+    available = files | overrides
+    for name in sorted(selected):
+        if name not in available or not name.startswith("src/") or not name.endswith(".rs"):
+            raise ValueError(f"unknown source: {name}")
+        text = read(PORT / name) if name in overrides else rust(read(SOURCE / name))
+        write(out / name, text)
+    for name in sorted(files):
+        if name.startswith("assets/"):
+            dest = out / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            data = (SOURCE / name).read_bytes()
+            # Windows Git can also check out the font metadata with CRLF.
+            if dest.suffix in (".json", ".txt"):
+                data = data.replace(b"\r\n", b"\n")
+            dest.write_bytes(data)
+    write(out / "sunrise-mod.toml", encode(mod))
+    cargo = read(SOURCE / "Cargo.toml").replace("horizon-mod-api", "sunrise-mod-api").replace(".horizon/sdk/", ".sunrise/sdk/")
+    if "sunrise-mod-api" not in tomllib.loads(cargo)["dependencies"]:
+        raise ValueError("unexpected Sunset Cargo dependencies")
+    write(out / "Cargo.toml", cargo)
+    write(out / "LICENSE", read(CLIENT.parent / "LICENSE"))
+
+    # A context mismatch stops generation. Apply to the temporary source tree
+    # only, including when the requested output directory is inside a checkout.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(out.parent)
+    # Require every group so an incomplete port cannot produce a partial package.
+    groups = ("world", "session", "render", "runtime")
+    patch = "".join(read(PORT / "patches" / f"{name}.patch") for name in groups)
+    patch = patch.replace("@SUNRISE_REVISION@", pin["sunrise"][:12])
+    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error", "-"],
+                   input=patch.encode(), cwd=out, env=env, check=True)
+    for name in selected:
+        if not (out / name).is_file():
+            raise ValueError(f"missing staged source: {name}")
+
+
+def archive(folder, path):
+    with zipfile.ZipFile(path, "x") as package:
+        for file in sorted(f for f in folder.rglob("*") if f.is_file()):
+            info = zipfile.ZipInfo(file.relative_to(folder).as_posix())
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            package.writestr(info, file.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+
+def generate(output, sdk=None, checkout=None, plan=None):
+    output = output.absolute()
+    if output.exists() or output.is_symlink():
+        raise ValueError(f"output already exists: {output}")
+    if any(output.resolve().is_relative_to(root) for root in (SOURCE, PORT)):
+        raise ValueError("choose an output outside of the source trees")
+    pin = tomllib.loads(read(PORT / "pin.toml"))
+    mod = manifest(read(SOURCE / "horizon-mod.toml"), pin)
+    if sdk:
+        check_sdk(sdk, pin, mod["native"])
+    if checkout:
+        check_checkout(checkout, pin, mod["native"])
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".sunset-") as temp:
+        folder = Path(temp) / "sunset"
+        stage(folder, mod, pin)
+        if plan:
+            check_plan(plan, mod, folder)
+        if output.suffix == ".smod":
+            bundle = Path(temp) / "sunset.smod"
+            archive(folder, bundle)
+            os.link(bundle, output)
+        else:
+            folder.rename(output)
+    return mod
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path, help="new directory or .smod archive")
+    parser.add_argument("--sdk", type=Path, help="check the unpacked Sunrise SDK and every mixin target")
+    parser.add_argument("--checkout", type=Path, help="check the pinned Sunrise checkout and mixins patch")
+    parser.add_argument("--plan", type=Path, help="check every injection in a horizon-mixins plan JSON file")
+    args = parser.parse_args()
+    try:
+        mod = generate(args.output, args.sdk, args.checkout, args.plan)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
+    native = mod["native"]
+    print(f"{mod['name']} {mod['version']} for Sunrise {native['sunrise'][:12]} "
+          f"({len(native['module'])} modules, {len(native['mixin'])} mixins) -> {args.output}")
+
+
+if __name__ == "__main__":
+    main()
