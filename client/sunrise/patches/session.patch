@@ -132,3 +132,133 @@
      crate::game::sunset_sky::forget();
 -    crate::game::sunset_client_spoofer::connecting(address);
  }
+--- a/src/mixins/screen_keys_hook.rs
++++ b/src/mixins/screen_keys_hook.rs
+@@ -1,7 +1,5 @@
+-// The keys the tick's move takes (after the PlayerInput the server hears was made from the real ones):
+-// GUI Move behind a screen takes the move keys held; a scale, a freeze or a stopped sprint from Sunset's movement.
+-// What it decided for the player itself is applied once the game synced the player (screen_move_hook.rs).
+-fn sunset_screen_keys(value: Keys) -> Keys {
++// Process the movement keys when the native input providers have finished.
++fn sunset_screen_keys(value: sunrise_client::sprint::Keys) -> sunrise_client::sprint::Keys {
+     if !::sunset_core::lifecycle::RUNTIME.running() {
+         return value;
+     }
+@@ -17,7 +15,7 @@
+         sprint: keys.sprint,
+         analog: keys.analog,
+     };
+-    let screen = ::sunset_core::motion::screen_keys(core).map(|k| Keys {
++    let screen = ::sunset_core::motion::screen_keys(core).map(|k| sunrise_client::sprint::Keys {
+         forward: k.forward,
+         backward: k.backward,
+         left: k.left,
+--- a/src/mixins/screen_move_hook.rs
++++ b/src/mixins/screen_move_hook.rs
+@@ -2,19 +2,21 @@
+ // No Slow's Grim and Skip modes, the slowdown of a knockback hit (Player.attack: the speed across cut to 0.6 for
+ // each, the sprint stopped), a stopped sprint, and Scaffold's movement correction (the move goes by the yaw the
+ // server is told; the view comes back after the move, screen_keys_after.rs).
+-fn sunset_screen_move(game: &mut Game<'_>) {
++fn sunset_screen_move(game: &mut Game<'_>) -> std::ops::ControlFlow<()> {
+     if !::sunset_core::lifecycle::RUNTIME.running() {
+-        return;
++        return std::ops::ControlFlow::Continue(());
+     }
+     let Some(pending) = ::sunset_core::motion::take_pending_move() else {
+-        return;
++        return std::ops::ControlFlow::Continue(());
+     };
++    // Taking the pending move first makes re-entry run only the original sync.
++    game.sync_player_body();
+     let hits = ::sunset_core::motion::take_attack_slow().min(5);
+     if game.screen == Screen::Dead || game.sleeping.is_some() || game.riding.is_some() {
+-        return;
++        return std::ops::ControlFlow::Break(());
+     }
+     let Some(player) = game.player.as_mut() else {
+-        return;
++        return std::ops::ControlFlow::Break(());
+     };
+     if (player.item_use_speed.is_some() || pending.block_scale.is_some()) && ::sunset_core::motion::no_slow_grim() {
+         ::sunset_core::motion::set_across(None);
+@@ -36,4 +38,5 @@
+         ::sunset_core::motion::set_restore_yaw(Some(player.yaw));
+         player.yaw = yaw;
+     }
++    std::ops::ControlFlow::Break(())
+ }
+--- a/src/game/runtime_tick.rs
++++ b/src/game/runtime_tick.rs
+@@ -15,7 +15,6 @@
+     let in_order = running() && game.native_on(ID) && with(|s| s.module(PACKET_ORDER).is_some_and(|m| m.on));
+     order_tick_start(game, in_order);
+     finish_shutdown(game);
+-    super::sunset_client_spoofer::observe();
+     super::sunset_baritone::maintain(game);
+     if !running() { return; }
+     sync_binds(game);
+@@ -359,7 +358,7 @@
+             options.selected_key.is_none()
+                 && !matches!(options.page(), Page::Video | Page::Controls | Page::KeyBinds | Page::Language | Page::Packs)
+         }
+-        Screen::Creative => m.p("Mode") != "GrimAC" && game.creative_screen.tabs.get(game.creative_screen.selected).is_some_and(|t| !t.search),
++        Screen::Creative => m.p("Mode") != "GrimAC" && !game.creative_screen.tab().search,
+         _ => false,
+     }
+ }
+@@ -372,8 +371,6 @@
+     // Game in this process; its missing player/window must not retire the window client's workers.
+     if game.sunset_window() {
+         super::sunset_baritone::post_tick(game);
+-        super::sunset_seedcracker::maintain(game);
+-        super::sunset_ore_sim::maintain(game);
+     }
+     finish_shutdown(game);
+     if !running() { return; }
+@@ -824,14 +821,11 @@
+     super::sunset_sound_detector::tick(game, mods.iter().find(|m| m.name == super::sunset_sound_detector::NAME && m.on));
+     super::sunset_gear::tick(game, &mods);
+     super::sunset_new_chunks::tick(game, &mods);
+-    super::sunset_seedcracker::tick(game, get(super::sunset_ore_sim::NAME));
+-    super::sunset_ore_sim::tick(game, &mods);
+     super::sunset_world_parity::tick(game, &mods);
+     super::sunset_packet_mine::tick(game);
+     super::sunset_extras::tick(game, &mods);
+     super::sunset_vanish::tick(game, mods.iter().find(|m| m.name == "Anti Vanish" && m.on));
+     super::sunset_server_scan::tick(game, mods.iter().find(|m| m.name == "Server Scan" && m.on));
+-    super::sunset_client_spoofer::tick(game, mods.iter().find(|m| m.name == super::sunset_client_spoofer::NAME && m.on));
+     crit_tick(game);
+     // Elytra Target's look first: Kill Aura hits by it.
+     super::sunset_elytra_target::post_tick(game);
+--- a/src/mixins/sky_frame.rs
++++ b/src/mixins/sky_frame.rs
+@@ -1,12 +1,8 @@
+ // Before drawing: the time and weather asked for, as a module may have turned on or off in a tick; also on the title
+ // screen, where nothing is left of the last world. RF Click learns whether you type; .goto stops or reports; Offhand's
+-// Auto Totem clicks, between ticks as a screen's clicks are; plugins hear of joins and disconnects; Streamer Mode's
+-// names to hide (on the title screen too); the chat's suggestions for . commands.
++// Auto Totem clicks, between ticks as a screen's clicks are; plugins hear of joins and disconnects; the chat's suggestions for . commands.
+ fn sunset_sky_frame(game: &mut crate::game::Game<'_>) {
+     crate::game::sunset_packets::register();
+-    crate::game::sunset_streamer::register();
+-    crate::game::sunset_atmosphere_renderer::register();
+-    crate::game::sunset_render::register();
+     crate::game::sunset::finish_shutdown(game);
+     crate::game::sunset_baritone::maintain(game);
+     if !::sunset_core::lifecycle::RUNTIME.running() { return; }
+@@ -20,6 +16,5 @@
+     crate::game::sunset_combat_inventory::frame(game);
+     crate::game::sunset_api::frame(game);
+     if !crate::game::sunset::running() { return; }
+-    crate::game::sunset_streamer_mode::frame(game);
+     crate::game::sunset_chat_suggest::frame(game);
+ }
+--- a/src/mixins/tick.rs
++++ b/src/mixins/tick.rs
+@@ -2,5 +2,4 @@
+ fn sunset_tick(game: &mut crate::game::Game<'_>) {
+     crate::game::sunset::post_tick(game);
+     crate::game::remote::sunset_tab_marks::apply(game, ::sunset_core::lifecycle::RUNTIME.running());
+-    crate::game::sunset_client_spoofer::pack_tick(game);
+ }
