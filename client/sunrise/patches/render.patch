@@ -1,0 +1,75 @@
+--- a/src/game/atmosphere_renderer.rs
++++ b/src/game/atmosphere_renderer.rs
+@@ -5,8 +5,8 @@
+ use std::time::{Duration, Instant};
+
+ use ::sunset_core::atmosphere::{Config, snapshot};
+-use sunrise_client::gfx::wgsl_prefix::{HDR_LIGHT, TERRAIN, section};
+-use sunrise_client::gfx::{Frame, Renderer};
++use sunrise_client::gfx::wgsl_prefix::{TERRAIN, section};
++use sunrise_client::gfx::Renderer;
+
+ const DEBOUNCE: Duration = Duration::from_millis(250);
+ const ENTRY: &str = "
+@@ -56,12 +56,11 @@
+ }
+
+ fn shader(device: &wgpu::Device) -> Option<wgpu::ShaderModule> {
+-    // HDR_LIGHT first: the terrain sections below use its overrides (HDR_WRITE_LIGHT) and functions.
++    // Use the game sky helpers up to the output stage. Sunset supplies its own fragment entry.
+     let text = [
+-        HDR_LIGHT,
+         section(TERRAIN, "struct Globals {", "@group(0) @binding(1)"),
+         section(TERRAIN, "fn linear_fog(", "fn apply_fog("),
+-        section(TERRAIN, "struct SkyOut {", "// rendertype_lines"),
++        section(TERRAIN, "struct SkyOut {", "fn sky_finished("),
+         crate::game::sunset_atmosphere_shader::ATMOSPHERE_WGSL,
+         ENTRY,
+     ]
+@@ -156,39 +155,15 @@
+     Some(pipeline)
+ }
+
+-fn supported(renderer: &Renderer, frame: &Frame<'_>, config: Config) -> bool {
+-    config.enabled
++pub(super) fn prepare(renderer: &mut Renderer, visible: bool) {
++    let config = snapshot();
++    let enabled = ::sunset_core::lifecycle::RUNTIME.running()
++        && config.enabled
+         && config.world_supported
++        && visible
+         && !renderer.suspended
+-        && !frame.title
+-        && frame.skybox
+-        && !frame.end_sky
+-        && !frame.nether_lighting
+-        && !frame.sky_blocked
+-        && !frame.underwater
+-        && frame.pack.eye_in == 0
+-        && frame.environment_fog.is_none()
+-        && renderer.native_pack_name().is_none()
+-        && renderer.pack_post.is_none()
+-}
+-
+-// The fork's before_render runs prepare at the start of each frame (once installed; called every frame).
+-pub fn register() {
+-    static ONCE: std::sync::Once = std::sync::Once::new();
+-    ONCE.call_once(|| {
+-        sunrise_client::gfx::before_render(before_render);
+-    });
+-}
+-
+-fn before_render(renderer: &mut Renderer, frame: &Frame<'_>) {
+-    if ::sunset_core::lifecycle::RUNTIME.running() {
+-        prepare(renderer, frame);
+-    }
+-}
+-
+-pub(super) fn prepare(renderer: &mut Renderer, frame: &Frame<'_>) {
+-    let config = snapshot();
+-    let enabled = supported(renderer, frame, config);
++        && renderer.native.is_none()
++        && renderer.pack_post.is_none();
+     STATE.with(|cell| {
+         let mut slot = cell.borrow_mut();
+         if let Some(state) = slot.as_mut() {
