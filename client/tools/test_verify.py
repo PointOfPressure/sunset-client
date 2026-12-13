@@ -84,6 +84,8 @@ class VerifyTests(unittest.TestCase):
         namespace = {
             "__name__": "__main__", "sys": sys, "traceback": traceback, "ONLY": selected, "TESTS": tests,
             "results": [], "kicks": [], "arena": lambda: calls.append("arena"),
+            "is_on": lambda name: name == "Notifications",
+            "sunrise_compatibility": lambda: calls.append("sunrise"),
             "rejoin": lambda name: None, "clean": lambda: None, "light_clean": lambda: None, "overran": lambda *_: None,
         }
         main = next(n for n in TREE.body if isinstance(n, ast.If) and ast.unparse(n.test) == "__name__ == '__main__'")
@@ -103,6 +105,38 @@ class VerifyTests(unittest.TestCase):
         code, _, calls = self.run_verifier([("known", True)], ["typo"])
         self.assertIn("Unknown test name(s): typo", code)
         self.assertEqual(calls, [])
+
+    def test_sunrise_check_needs_no_horizon_arena(self):
+        code, _, calls = self.run_verifier([], ["Sunrise compatibility"])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, ["sunrise"])
+
+    def test_sunrise_failure_restores_an_enabled_crosshair(self):
+        enabled, mode = True, "Dot"
+
+        def say(command):
+            nonlocal enabled, mode
+            if command == ".t crosshair":
+                enabled = not enabled
+            elif command.startswith(".set crosshair mode "):
+                mode = command.rsplit(" ", 1)[1]
+                if mode == "Cross":
+                    raise RuntimeError("test interrupted")
+            else:
+                self.fail(command)
+
+        def said_after(command):
+            if command == ".modules":
+                return ["Render: Atmosphere, Crosshair" + ("*" if enabled else "")]
+            self.assertEqual(command, ".settings crosshair")
+            return ["Mode: " + mode]
+
+        check = self.load_function("sunrise_compatibility", state=lambda: {"screen": "playing"},
+                                   say=say, said_after=said_after)
+        with self.assertRaisesRegex(RuntimeError, "test interrupted"):
+            check()
+        self.assertTrue(enabled)
+        self.assertEqual(mode, "Dot")
 
     def test_full_run_can_skip_with_passing_results(self):
         code, output, _ = self.run_verifier([("pass", True), ("optional", None)])
