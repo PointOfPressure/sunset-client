@@ -1,0 +1,161 @@
+--- a/src/game/default_config.rs
++++ b/src/game/default_config.rs
+@@ -2107,16 +2107,6 @@
+ playeractivitydetector.recentvisits=60
+ playeractivitydetector.chat=true
+ playeractivitydetector.color=Purple
+-oresim.on=false
+-oresim.key=none
+-oresim.seed=
+-oresim.seedsource=Manual
+-oresim.databasefetch=false
+-oresim.crackerthreads=2
+-oresim.chunks=5
+-oresim.ores=coal,copper,iron,lapis,redstone,gold,diamond,emerald,quartz,debris
+-oresim.hideshownores=false
+-oresim.max=4096
+ baritone.on=false
+ baritone.key=none
+ baritone.source=Visible ores
+@@ -2248,26 +2238,6 @@
+ debugreport.packetticks=40
+ debugreport.maxsizekchars=20
+ debugreport.savefolder=debug
+-clientspoofer.on=false
+-clientspoofer.key=none
+-clientspoofer.client=Horizon
+-clientspoofer.protocolpackets=true
+-clientspoofer.custombrand=vanilla
+-clientspoofer.lunarversion=v2.12.0-2349
+-clientspoofer.lunarfabrictag=true
+-clientspoofer.labymodversion=
+-clientspoofer.perserver=
+-clientspoofer.fakeresourcepacks=false
+-clientspoofer.packloadtime=1.5
+-clientspoofer.diagnostics=true
+-streamermode.on=false
+-streamermode.key=none
+-streamermode.hideyourname=true
+-streamermode.yourname=You
+-streamermode.hideothers=true
+-streamermode.othersas=Numbered
+-streamermode.othersname=Player
+-streamermode.alsohide=
+ notifications.on=false
+ notifications.key=none
+ notifications.position=Top right
+@@ -2435,7 +2405,6 @@
+ modules.liquidfiller=true
+ modules.newchunks=true
+ modules.nuker=true
+-modules.oresim=true
+ modules.packetmine=true
+ modules.playeractivitydetector=true
+ modules.portalpatternfinder=true
+@@ -2449,12 +2418,10 @@
+ modules.veinminer=true
+ modules.weatherchanger=true
+ modules.clientsort=true
+-modules.clientspoofer=true
+ modules.debugreport=true
+ modules.friendguard=true
+ modules.notifications=true
+ modules.profiles=true
+-modules.streamermode=true
+ modules.sunsetpresence=true
+ "##;
+
+--- a/src/game/runtime_catalog.rs
++++ b/src/game/runtime_catalog.rs
+@@ -780,7 +780,6 @@
+     v.extend(super::sunset_sound_detector::defaults());
+     v.extend(super::sunset_gear::defaults());
+     v.extend(super::sunset_new_chunks::defaults());
+-    v.extend(super::sunset_ore_sim::defaults());
+     v.push(super::sunset_baritone::defaults());
+     v.extend(super::sunset_world_parity::defaults());
+     v.extend(super::sunset_vehicle::defaults());
+@@ -788,8 +787,6 @@
+     v.extend(super::sunset_server_scan::defaults());
+     v.extend(super::sunset_extras::defaults());
+     v.extend(super::sunset_debug::defaults());
+-    v.extend(super::sunset_client_spoofer::defaults());
+-    v.extend(super::sunset_streamer_mode::defaults());
+     v.push(Module::new(PACKET_ORDER, Category::Client,
+         "Sends actions made after the tick's move packet at the next tick's start, before its move. For Grim's Post check.").on());
+     v.extend(super::sunset_toast::defaults());
+--- a/src/game/runtime_gui.rs
++++ b/src/game/runtime_gui.rs
+@@ -289,7 +289,6 @@
+         "W Tap" => "wtap w-tap s tap",
+         "Jump Reset" => "auto jump reset jumpreset",
+         "New Chunks" => "newer new chunks chunk trail trouser palette",
+-        "Ore Sim" => "ore simulation oresimulation seed xray anti xray antixray ores diamonds",
+         "Rotations" => "rotation no rotate norotate yaw lock pitch lock look lock",
+         "Player Activity Detector" => "online player activity detector",
+         "Base Finder" => "trouser stash base hunting hidden bases underground",
+@@ -307,8 +306,6 @@
+         "Zoom" => "wi zoom spyglass",
+         "Panic" => "disable all off hide",
+         "Debug Report" => "debug report bug report clipboard copy log flags anticheat alerts packets",
+-        "Streamer Mode" => "streamer mode name protect nameprotect hide names nick nickname privacy",
+-        "Client Spoofer" => "client spoofer brand spoof client brand vanilla fabric lunar client apollo badlion labymod feather forge neoforge channels",
+         "Chest Stealer" => "auto steal autosteal loot",
+         "Liquid Filler" => "auto drain autodrain drain bucket scoop water lava cobweb",
+         "Auto Tool" => "auto pickaxe autopickaxe tool swap pickaxe below",
+--- a/src/game/runtime_menu.rs
++++ b/src/game/runtime_menu.rs
+@@ -221,11 +221,6 @@
+     }
+     if !on {
+         match name {
+-            "Ore Sim" => {
+-                super::sunset_baritone::source_changed(game);
+-                super::sunset_seedcracker::stop();
+-                super::sunset_ore_sim::stop();
+-            }
+             "Scaffold" => {
+                 with(|s| s.scaffold_stack = None);
+                 restore_scaffold_rotation(game);
+--- a/src/game/runtime_module.rs
++++ b/src/game/runtime_module.rs
+@@ -303,8 +303,6 @@
+             "Kill Aura" => Some(num(self.n("Range"))),
+             "Fast Place" => Some(num(self.n("Speed"))),
+             "Speed" | "Criticals" | "Fake Lag" => Some(self.p("Mode").to_owned()),
+-            "Client Spoofer" => Some(self.p("Client").to_owned()),
+-            "Ore Sim" => super::sunset_ore_sim::info(self),
+             "Baritone" => super::sunset_baritone::info(self),
+             "Auto Sell" | "Auction Sniper" => super::sunset_auction::info(self),
+             "Offhand" if self.b("Show totem count") => Some(super::sunset_combat_inventory::totem_count().to_string()),
+@@ -320,7 +318,6 @@
+         }
+         let advanced = self.b("Advanced");
+         match self.name {
+-            "Ore Sim" if matches!(name, "Database fetch" | "Cracker threads") => self.p("Seed source") == "Auto-crack",
+             // Kill Aura's and Trigger Bot's Shield: its settings with it on.
+             "Kill Aura" if name == "Shield" => false, // Retained compatibility alias, superseded by Shield block.
+             // 1.9+ blocks with a shield (Shield block, then its settings); 1.8 with the sword (AutoBlock).
+@@ -329,22 +326,6 @@
+             "Kill Aura" if name == "Legacy reblock delay" => self.p("Version") == "1.8" && self.p("AutoBlock") == "Packet",
+             "Trigger Bot" if name.starts_with("Shield ") => self.b("Shield"),
+             "Anti Void" if name == "Fall distance" => self.p("Mode") == "Blink",
+-            // Streamer Mode: what shows in place of a name, with that name hidden.
+-            "Streamer Mode" => match name {
+-                "Your name" => self.b("Hide your name"),
+-                "Others as" | "Others' name" => self.b("Hide others"),
+-                _ => true,
+-            },
+-            // Client Spoofer: a profile's own settings with it picked (all of them with Per server set).
+-            "Client Spoofer" => {
+-                let picked = |profile: &str| self.p("Client") == profile || !self.t("Per server").trim().is_empty();
+-                match name {
+-                    "Custom brand" => picked("Custom"),
+-                    "Lunar version" | "Lunar Fabric tag" => picked("Lunar Client"),
+-                    "LabyMod version" => picked("LabyMod"),
+-                    _ => true,
+-                }
+-            }
+             "Auto Sign" => super::sunset_auto_sign::visible(self, name),
+             "Auto Sell" => match name {
+                 "Shop command" | "Shop title" | "Stacks per visit" => self.p("Mode") == "Shop",
