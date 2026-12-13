@@ -255,3 +255,98 @@
              }
              None => 0u8.hash(&mut h),
          }
+--- a/src/game/aura_base.rs
++++ b/src/game/aura_base.rs
+@@ -22,7 +22,8 @@
+         return false;
+     };
+     game.remote_can_place(&Hit { pos: click.clicked, face: click.normal, point: click.point, inside: false }, &stack).is_some_and(
+-        |(pos, changes)| {
++        |place| {
++            let (pos, changes) = (place.pos, place.changes);
+             [pos.x, pos.y, pos.z] == desired
+                 && changes.iter().any(|(p, id)| {
+                     [p.x, p.y, p.z] == desired && &*game.res.facts().get(*id).name == "minecraft:obsidian"
+--- a/src/game/combat_macros.rs
++++ b/src/game/combat_macros.rs
+@@ -632,7 +632,7 @@
+         }
+     }
+     // Native dragon helper already accepts the caller's actual reach.
+-    let dragon = game.remote_dragon_part_hit(eye, dir, entities).map(|(_, distance, _)| distance);
++    let dragon = game.remote_dragon_part_hit_with_pick(eye, dir, entities, &mut crate::game::pick_accumulator::PickAccumulator::new(entities)).map(|(_, distance, _)| distance);
+     drop(offer);
+     if let Some(distance) = dragon {
+         if distance.is_finite()
+--- a/src/game/explosive_damage.rs
++++ b/src/game/explosive_damage.rs
+@@ -427,7 +427,7 @@
+         Some(tag) => tags.get(tag).is_some_and(|set| set.contains(damage_type)),
+         None => spec == damage_type,
+     };
+-    if component.bypassed_by.as_deref().is_some_and(|specs| specs.iter().any(|s| matches(s))) {
++    if component.bypassed_by.as_deref().is_some_and(matches) {
+         return Some(0.0);
+     }
+     let mob = game.mobs.iter().find(|m| m.id == target.id)?;
+--- a/src/game/remote_seq.rs
++++ b/src/game/remote_seq.rs
+@@ -46,7 +46,7 @@
+ // click with it before pressing.
+ pub(crate) fn places_into(game: &mut Game<'_>, hit: &crate::game::Hit, slot: usize) -> Option<[i32; 3]> {
+     let stack = game.stack_in(slot)?.clone();
+-    game.remote_can_place(hit, &stack).map(|(pos, _)| [pos.x, pos.y, pos.z])
++    game.remote_can_place(hit, &stack).map(|place| [place.pos.x, place.pos.y, place.pos.z])
+ }
+
+ // Telly clicks immediately before the movement pass. The native use owns sequencing, inventory consumption,
+@@ -148,49 +148,6 @@
+     })
+ }
+
+-// Streamer Mode: one entry of the server's player list, or a player in the world (entity) with no entry.
+-pub(crate) struct RosterEntry {
+-    pub uuid: u128,
+-    pub name: String,
+-    // The tab list's display name as plain text, when it has one (a nickname may be in it).
+-    pub display: Option<String>,
+-    // Shown on the tab list (a player-list entry the server lists).
+-    pub listed: bool,
+-    // Yours (your profile's entry).
+-    pub own: bool,
+-}
+-
+-// Streamer Mode: your profile name and the player list's entries, then the players in the world that have no entry.
+-pub(crate) fn roster(game: &Game<'_>) -> (Option<String>, Vec<RosterEntry>) {
+-    let Some(r) = game.remote.as_ref() else {
+-        return (None, Vec::new());
+-    };
+-    let mut out: Vec<RosterEntry> = r.tab_players.values().map(|t| RosterEntry {
+-        uuid: t.uuid,
+-        name: t.name.clone(),
+-        display: t.display_name.as_ref().map(sunrise_client::scoreboard::comp_text).map(|text| text.plain()),
+-        listed: r.listed.contains(&t.uuid),
+-        own: t.uuid == r.profile,
+-    }).collect();
+-    for (id, name) in &r.level_player_names {
+-        let uuid = r.level_players.get(id).copied().unwrap_or(0);
+-        if uuid != 0 && r.tab_players.contains_key(&uuid) {
+-            continue;
+-        }
+-        out.push(RosterEntry { uuid, name: name.clone(), display: None, listed: false, own: uuid != 0 && uuid == r.profile });
+-    }
+-    (Some(r.profile_name.clone()), out)
+-}
+-
+-// Streamer Mode: what changes when a player joins, leaves or appears in the world (cheap enough for every frame).
+-pub(crate) fn players_changed_key(game: &Game<'_>) -> u128 {
+-    game.remote.as_ref().map_or(0, |r| {
+-        let listed = r.tab_players.keys().fold(0u128, |a, k| a ^ k.rotate_left(17));
+-        let level = r.level_player_names.keys().fold(0u128, |a, &k| a.wrapping_add(k as u128 * 0x9e37_79b9));
+-        listed ^ level ^ ((r.tab_players.len() as u128) << 96) ^ ((r.level_player_names.len() as u128) << 64)
+-    })
+-}
+-
+ // @@sunset-meshcache
+ // These fields belong to game::remote, so access stays in that module.
+ type MeshLease = std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<sunrise_protocol::connection::Counters>>>>;
