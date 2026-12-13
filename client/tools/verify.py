@@ -21014,7 +21014,48 @@ def _():
                 f"{thrown[:1] if thrown is not None else 'no CTL2'}; off {bool(off)}")
 
 
+def sunrise_compatibility():
+    """An isolated Sunrise world or loopback server. No test arena or operator commands needed."""
+    if state().get("screen") != "playing":
+        raise RuntimeError("Join a world and close any menus before this check")
+
+    def crosshair_on():
+        for line in said_after(".modules"):
+            if line.startswith("Render: "):
+                names = line.removeprefix("Render: ").split(", ")
+                if "Crosshair" in names or "Crosshair*" in names:
+                    return "Crosshair*" in names
+        raise RuntimeError("No Crosshair in Sunset's module list")
+
+    def mode():
+        for line in said_after(".settings crosshair"):
+            if line in ("Mode: Dot", "Mode: Cross"):
+                return line.split(": ")[1]
+        raise RuntimeError("Missing Sunset response to .settings crosshair")
+
+    enabled, original = crosshair_on(), mode()
+    other = "Dot" if original == "Cross" else "Cross"
+    try:
+        say(".t crosshair")
+        if crosshair_on() == enabled:
+            raise RuntimeError("Crosshair did not toggle")
+        say(".set crosshair mode " + other)
+        if mode() != other:
+            raise RuntimeError("Crosshair mode did not change")
+    finally:
+        say(".set crosshair mode " + original)
+        if crosshair_on() != enabled:
+            say(".t crosshair")
+    if mode() != original or crosshair_on() != enabled or state().get("screen") != "playing":
+        raise RuntimeError("The original settings or in-game session were lost")
+    print(f"PASS Sunrise compatibility - Crosshair toggled, {original} -> {other} -> {original}, restored")
+
+
 if __name__ == "__main__":
+    # An opt-in smoke test, safe to run without the Horizon arena or its cleanup.
+    if ONLY == ["Sunrise compatibility"]:
+        sunrise_compatibility()
+        sys.exit(0)
     unknown = sorted(set(ONLY) - {fn.test_name for fn in TESTS})
     if unknown:
         sys.exit("Unknown test name(s): " + ", ".join(unknown))
