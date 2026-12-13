@@ -262,3 +262,75 @@
      crate::game::remote::sunset_tab_marks::apply(game, ::sunset_core::lifecycle::RUNTIME.running());
 -    crate::game::sunset_client_spoofer::pack_tick(game);
  }
+--- a/src/game/debug.rs
++++ b/src/game/debug.rs
+@@ -17,7 +17,7 @@
+ pub(super) const NAME: &str = "Debug Report";
+ // tools/pack.py writes the commit it packs here; a build straight from the source folder says so.
+ const COMMIT: &str = "unpacked";
+-const HORIZON_PIN: &str = "9defaa0 (main 2e7d2c6 + Sunset's hooks)";
++const SUNRISE_PIN: &str = "@SUNRISE_REVISION@ (stock nightly)";
+
+ pub(super) fn defaults() -> Vec<Module> {
+     vec![
+@@ -130,7 +130,6 @@
+     super::sunset::trigger_report(game, &mut out);
+     super::sunset_player::inventory_report(&mut out);
+     super::sunset_flight::report(&mut out);
+-    super::sunset_streamer_mode::report(&mut out);
+     wire_sequence(&mut out);
+     anticheat(&mut out, &chat);
+     // The packet log gets up to two fifths of the room, the chat what is left.
+@@ -157,7 +156,7 @@
+
+ fn header(out: &mut String, game: &Game<'_>) {
+     let _ = writeln!(out, "\n## Versions and server");
+-    let _ = writeln!(out, "- Sunset: {} (commit {COMMIT}), made for Horizon {HORIZON_PIN}", super::sunset::VERSION);
++    let _ = writeln!(out, "- Sunset: {} (commit {COMMIT}), made for Sunrise {SUNRISE_PIN}", super::sunset::VERSION);
+     let _ = writeln!(
+         out,
+         "- Horizon: {} (commit {})",
+@@ -199,9 +198,7 @@
+     match game.screen {
+         Sc::Playing => "none (playing)",
+         Sc::GameModeSwitcher => "game mode switcher",
+-        Sc::EmoteWheel => "emote wheel",
+         Sc::HudEditor => "HUD widget editor",
+-        Sc::Studio => "Horizon Studio script screen",
+         Sc::Paused => "pause menu",
+         Sc::Options => "options",
+         Sc::Chat => "chat",
+--- a/src/mixins/debug_chat_signed_hook.rs
++++ b/src/mixins/debug_chat_signed_hook.rs
+@@ -1,9 +1,8 @@
+ // Debug Report's chat log (and plugins' on_chat): a player's message, which comes into the chat by its own path.
+-// Streamer Mode: then its names are replaced.
+ fn sunset_debug_chat_signed(value: sunrise_client::text::Text) -> sunrise_client::text::Text {
+     if !::sunset_core::lifecycle::RUNTIME.running() {
+         return value;
+     }
+     ::sunset_core::chat_log::added(&value.strip_legacy().plain(), sunrise_client::chat::ChatSource::Player as u8);
+-    crate::game::sunset_streamer::protect(&value).unwrap_or(value)
++    value
+ }
+--- a/src/bridge.rs
++++ b/src/bridge.rs
+@@ -31,8 +31,3 @@
+
+ // A configuration custom payload (sunrise_client::net::receive_brand): &CustomPayload.
+ pub static CONFIG_PAYLOAD: Hook<fn(Ptr)> = Hook::new();
+-// The renderer giving up its surface (Renderer::release_surface): &mut Renderer.
+-pub static RELEASE_SURFACE: Hook<fn(Ptr)> = Hook::new();
+-// Streamer Mode: a chat line coming into the chat (sunrise_client::chat::Chat::add): &mut Text, its names replaced in
+-// place.
+-pub static STREAMER_TEXT: Hook<fn(Ptr)> = Hook::new();
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -8,7 +8,6 @@
+ pub mod block_overlay;
+ pub mod bridge;
+ pub mod chat_log;
+-pub mod client_brand;
+ pub mod fog;
+ pub mod font;
+ pub mod font_data;
