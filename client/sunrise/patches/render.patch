@@ -137,3 +137,114 @@
 +thread_local! {
 +    pub static EQUIP_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 +}
+--- a/src/game/crosshair_flags.rs
++++ b/src/game/crosshair_flags.rs
+@@ -90,3 +90,15 @@
+         *first = GuiDraw::Fill { x0: 0, y0: 0, x1: 0, y1: 0, color: 0 };
+     }
+ }
++
++// Sunrise lets us take over just the crosshair sprite. Consume the frame
++// once in Sunset's HUD pass and leave the attack indicator to the game.
++pub fn active() -> bool {
++    ACTIVE.get()
++}
++
++pub fn queue() -> bool {
++    let enabled = active();
++    PENDING.set(enabled);
++    enabled
++}
+--- a/src/game/runtime_overlays.rs
++++ b/src/game/runtime_overlays.rs
+@@ -19,7 +19,6 @@
+     super::sunset_render::overlay(game, cam, mods, out, lw);
+     super::sunset_meshcache_warm::draw(game, cam, mods, lw, out);
+     super::sunset_new_chunks::draw(cam, mods, out);
+-    super::sunset_ore_sim::draw(game, cam, mods, out, lw);
+     super::sunset_baritone_draw::draw(game, cam, mods, out, lw);
+     super::sunset_hunting::draw(cam, mods, out, lw);
+     super::sunset_light_scan::draw(cam, mods, out, lw);
+--- a/src/game/sidebar.rs
++++ b/src/game/sidebar.rs
+@@ -927,7 +927,7 @@
+         "Server",
+         "server",
+         &[
+-            ("Intel", &["Server Scan", "Staff List", "Anti Vanish", "Notifier", "Base Guard", "Sound Detector", "Client Spoofer"]),
++            ("Intel", &["Server Scan", "Staff List", "Anti Vanish", "Notifier", "Base Guard", "Sound Detector"]),
+             (
+                 "Hunting",
+                 &[
+@@ -946,7 +946,7 @@
+             (
+                 "Client",
+                 &[
+-                    "Profiles", "ClickGUI", "Modules", "Notifications", "Streamer Mode", "Sunset Presence", "Debug Report", "Panic",
++                    "Profiles", "ClickGUI", "Modules", "Notifications", "Sunset Presence", "Debug Report", "Panic",
+                     "Gooning",
+                 ],
+             ),
+--- a/src/game/tab_marks.rs
++++ b/src/game/tab_marks.rs
+@@ -1,4 +1,4 @@
+-// HUD's Tab game modes (and Sunset Presence's sun) and Streamer Mode's names on a server: the marks go into the listed players' tab-list names,
++// HUD's Tab game modes (and Sunset Presence's sun) on a server: the marks go into the listed players' tab-list names,
+ // each tick, over the names the server gave (kept here, so a mark taken away or a new name from the server shows as
+ // it is). The tab list's own drawing can't be changed on this build.
+ use std::collections::HashMap;
+@@ -34,14 +34,7 @@
+         let mut one = [p.clone()];
+         one[0].display_name = server.clone();
+         crate::game::sunset_tab_modes::mark_players(&mut one, board, running);
+-        let [mut shown] = one;
+-        // Streamer Mode: the names it hides, in the tab-list name too.
+-        if running {
+-            let mut name = shown.display_name.clone().unwrap_or_else(|| crate::game::sunset_tab_modes::base_comp(&shown, board));
+-            if crate::game::sunset_streamer::protect_json(&mut name) {
+-                shown.display_name = Some(name);
+-            }
+-        }
++        let [shown] = one;
+         match shown.display_name {
+             Some(ours) if Some(&ours) != server.as_ref() => {
+                 p.display_name = Some(ours.clone());
+@@ -56,18 +49,12 @@
+     marked.retain(|uuid, _| r.tab_players.contains_key(uuid));
+ }
+
+-// Single player's tab list: the integrated server's players with the same marks and Streamer Mode names a server's get.
++// Single player's tab list: the integrated server's players with the same marks a server's get.
+ pub fn local(mut players: Vec<sunrise_client::tab_list::TabPlayer>) -> Vec<sunrise_client::tab_list::TabPlayer> {
+     let local = LOCAL_BOARD.lock().unwrap_or_else(|e| e.into_inner());
+     let Some(board) = local.as_ref() else {
+         return players;
+     };
+     crate::game::sunset_tab_modes::mark_players(&mut players, board, true);
+-    for p in players.iter_mut() {
+-        let mut name = p.display_name.clone().unwrap_or_else(|| crate::game::sunset_tab_modes::base_comp(p, board));
+-        if crate::game::sunset_streamer::protect_json(&mut name) {
+-            p.display_name = Some(name);
+-        }
+-    }
+     players
+ }
+--- a/src/mixins/scoreboard_offset_hook.rs
++++ b/src/mixins/scoreboard_offset_hook.rs
+@@ -12,8 +12,6 @@
+ ) -> Vec<sunrise_client::hud_layout::GuiDraw> {
+     let mut draws = operation(w, h, board, objective, font, background, header);
+     if ::sunset_core::lifecycle::RUNTIME.running() {
+-        // Streamer Mode: the names it hides, replaced.
+-        draws = crate::game::sunset_streamer::protect_draws(draws, font, false);
+         crate::game::sunset_scoreboard_pos::apply(&mut draws);
+     }
+     draws
+--- a/src/mixins/tab_marks_local.rs
++++ b/src/mixins/tab_marks_local.rs
+@@ -1,4 +1,4 @@
+-// HUD's Tab game modes and Streamer Mode in single player: the integrated server's players as the tab list gets them.
++// HUD's Tab game modes in single player: the integrated server's players as the tab list gets them.
+ fn sunset_tab_marks_local(value: Vec<TabPlayer>) -> Vec<TabPlayer> {
+     if !::sunset_core::lifecycle::RUNTIME.running() {
+         return value;
