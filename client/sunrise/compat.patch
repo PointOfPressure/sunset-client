@@ -1,0 +1,1438 @@
+--- a/src/bridge.rs
++++ b/src/bridge.rs
+@@ -31,8 +31,3 @@
+
+ // A configuration custom payload (sunrise_client::net::receive_brand): &CustomPayload.
+ pub static CONFIG_PAYLOAD: Hook<fn(Ptr)> = Hook::new();
+-// The renderer giving up its surface (Renderer::release_surface): &mut Renderer.
+-pub static RELEASE_SURFACE: Hook<fn(Ptr)> = Hook::new();
+-// Streamer Mode: a chat line coming into the chat (sunrise_client::chat::Chat::add): &mut Text, its names replaced in
+-// place.
+-pub static STREAMER_TEXT: Hook<fn(Ptr)> = Hook::new();
+--- a/src/game/api.rs
++++ b/src/game/api.rs
+@@ -551,7 +551,7 @@
+     pub(crate) reason: String,
+     // The server said so (a kick, a shutdown), rather than the connection failing.
+     pub(crate) by_server: bool,
+-    // Horizon's Auto-reconnect will try again (it is on, and it was not a kick or ban).
++    // Sunrise has a retry scheduled for this connection.
+     pub(crate) retry: bool,
+ }
+
+@@ -1131,19 +1131,6 @@
+     }
+ }
+
+-// Horizon's own Auto-reconnect (Options > Extras), for this session: it retries a lost connection and a server
+-// shutting down or restarting (five tries, 5 to 60 seconds apart), never a kick or ban.
+-#[allow(dead_code)]
+-pub(super) fn auto_reconnect(game: &mut Game<'_>, on: bool) {
+-    if !RUNTIME.running() { return; }
+-    game.settings.extras.auto_reconnect = on;
+-}
+-
+-#[allow(dead_code)]
+-pub(super) fn auto_reconnect_on(game: &Game<'_>) -> bool {
+-    game.settings.extras.auto_reconnect
+-}
+-
+ // The safe stop: every module off, held keys let go, every plugin's tasks dropped and its on_stop run. `why` goes in
+ // chat and to the on_stop handlers. Sunset keeps running (modules can be turned on again); only Panic stops it for
+ // the rest of the game process.
+@@ -1457,9 +1444,9 @@
+     for event in events {
+         match event {
+             crate::game::sunset_packets::Connection::Joined => JOINED.store(true, Ordering::Relaxed),
+-            crate::game::sunset_packets::Connection::Left(reason, key, by_server) => {
++            crate::game::sunset_packets::Connection::Left(reason, _key, by_server) => {
+                 JOINED.store(false, Ordering::Relaxed);
+-                let retry = auto_reconnect_on(game) && sunrise_client::reconnect::allowed(&reason, key.as_deref(), by_server);
++                let retry = game.pending_retry.is_some() || game.retry_due.is_some();
+                 let d = Disconnect { reason, by_server, retry };
+                 each(9, |on| {
+                     if let On::Leave(f) = on {
+--- a/src/game/atmosphere_renderer.rs
++++ b/src/game/atmosphere_renderer.rs
+@@ -5,8 +5,8 @@
+ use std::time::{Duration, Instant};
+
+ use ::sunset_core::atmosphere::{Config, snapshot};
+-use sunrise_client::gfx::wgsl_prefix::{HDR_LIGHT, TERRAIN, section};
+-use sunrise_client::gfx::{Frame, Renderer};
++use sunrise_client::gfx::wgsl_prefix::{TERRAIN, section};
++use sunrise_client::gfx::Renderer;
+
+ const DEBOUNCE: Duration = Duration::from_millis(250);
+ const ENTRY: &str = "
+@@ -56,12 +56,11 @@
+ }
+
+ fn shader(device: &wgpu::Device) -> Option<wgpu::ShaderModule> {
+-    // HDR_LIGHT first: the terrain sections below use its overrides (HDR_WRITE_LIGHT) and functions.
++    // Use the game sky helpers up to the output stage. Sunset supplies its own fragment entry.
+     let text = [
+-        HDR_LIGHT,
+         section(TERRAIN, "struct Globals {", "@group(0) @binding(1)"),
+         section(TERRAIN, "fn linear_fog(", "fn apply_fog("),
+-        section(TERRAIN, "struct SkyOut {", "// rendertype_lines"),
++        section(TERRAIN, "struct SkyOut {", "fn sky_finished("),
+         crate::game::sunset_atmosphere_shader::ATMOSPHERE_WGSL,
+         ENTRY,
+     ]
+@@ -156,39 +155,15 @@
+     Some(pipeline)
+ }
+
+-fn supported(renderer: &Renderer, frame: &Frame<'_>, config: Config) -> bool {
+-    config.enabled
++pub(super) fn prepare(renderer: &mut Renderer, visible: bool) {
++    let config = snapshot();
++    let enabled = ::sunset_core::lifecycle::RUNTIME.running()
++        && config.enabled
+         && config.world_supported
++        && visible
+         && !renderer.suspended
+-        && !frame.title
+-        && frame.skybox
+-        && !frame.end_sky
+-        && !frame.nether_lighting
+-        && !frame.sky_blocked
+-        && !frame.underwater
+-        && frame.pack.eye_in == 0
+-        && frame.environment_fog.is_none()
+-        && renderer.native_pack_name().is_none()
+-        && renderer.pack_post.is_none()
+-}
+-
+-// The fork's before_render runs prepare at the start of each frame (once installed; called every frame).
+-pub fn register() {
+-    static ONCE: std::sync::Once = std::sync::Once::new();
+-    ONCE.call_once(|| {
+-        sunrise_client::gfx::before_render(before_render);
+-    });
+-}
+-
+-fn before_render(renderer: &mut Renderer, frame: &Frame<'_>) {
+-    if ::sunset_core::lifecycle::RUNTIME.running() {
+-        prepare(renderer, frame);
+-    }
+-}
+-
+-pub(super) fn prepare(renderer: &mut Renderer, frame: &Frame<'_>) {
+-    let config = snapshot();
+-    let enabled = supported(renderer, frame, config);
++        && renderer.native.is_none()
++        && renderer.pack_post.is_none();
+     STATE.with(|cell| {
+         let mut slot = cell.borrow_mut();
+         if let Some(state) = slot.as_mut() {
+--- a/src/game/aura_base.rs
++++ b/src/game/aura_base.rs
+@@ -22,7 +22,8 @@
+         return false;
+     };
+     game.remote_can_place(&Hit { pos: click.clicked, face: click.normal, point: click.point, inside: false }, &stack).is_some_and(
+-        |(pos, changes)| {
++        |place| {
++            let (pos, changes) = (place.pos, place.changes);
+             [pos.x, pos.y, pos.z] == desired
+                 && changes.iter().any(|(p, id)| {
+                     [p.x, p.y, p.z] == desired && &*game.res.facts().get(*id).name == "minecraft:obsidian"
+--- a/src/game/baritone.rs
++++ b/src/game/baritone.rs
+@@ -12,7 +12,7 @@
+
+ pub(super) fn defaults() -> Module {
+     Module::new(NAME, Category::World, "Built-in Baritone navigation, building, farming and mining. Start with #help or .b help.")
+-        .pick("Source", &["Visible ores", "Ore Sim"]).text("Ores", "diamond")
++        .text("Ores", "diamond")
+         .num("Min Y", -64.0, -4096.0, 4095.0, 1.0).num("Max Y", 319.0, -4096.0, 4095.0, 1.0)
+         .num("Radius", 128.0, 8.0, 256.0, 1.0).num("Max targets", 64.0, 1.0, 4096.0, 1.0)
+         .bool("Allow break", true).bool("Allow place", false).bool("Sprint", true)
+@@ -123,7 +123,7 @@
+ pub(super) fn stop(game: &mut Game<'_>, reason: StopReason) {
+     if !game.sunset_window() { return; }
+     if let Some(full) = api::baritone_service().and_then(|s| s.full) { (full.stop)(game); }
+-    let world = (reason == StopReason::SourceChanged).then(|| super::sunset_seedcracker::world_id(game));
++    let world = (reason == StopReason::SourceChanged).then(|| super::sunset_ore_sim::world_id(game));
+     let (lease, stale_world) = state(|c| {
+         c.generation = c.generation.wrapping_add(1).max(1);
+         let stale = world.is_some_and(|world| c.job.as_ref().is_some_and(|j| j.world != world || j.dimension != game.dim.id()));
+@@ -173,7 +173,7 @@
+         else if game.screen == Screen::Dead || game.player.as_ref().is_some_and(|p| p.health.health() <= 0.0) { Some(StopReason::Death) }
+         else if game.spectator() || game.riding.is_some() || game.player.as_ref().is_some_and(|p| p.flying || p.fall_flying) { Some(StopReason::Conflict) }
+         else if game.dim.id() != dim { Some(StopReason::Dimension) }
+-        else if super::sunset_seedcracker::world_id(game) != world { Some(StopReason::SourceChanged) }
++        else if super::sunset_ore_sim::world_id(game) != world { Some(StopReason::SourceChanged) }
+         else if module.as_ref().is_none_or(|m| !m.on) { Some(StopReason::Disabled) }
+         else if changed { Some(StopReason::SourceChanged) }
+         else if !available { Some(StopReason::EngineError) }
+@@ -185,7 +185,7 @@
+         else {
+             let held = super::sunset::native_held_input(game);
+             (owner::MOVE_KEYS.iter().any(|k| held.0.contains(k)) || !held.1.is_empty() || actions::slot_changed(game)
+-                || (game.yaw, game.pitch) != view || game.selected != selected || !game.hotbar_presses.entries().is_empty())
++                || (game.yaw, game.pitch) != view || game.selected != selected || game.hotbar_presses.iter().any(|q| q.count() > 0))
+                 .then_some(StopReason::InputOverride)
+         };
+     if let Some(reason) = reason { stop(game, reason); }
+@@ -242,7 +242,6 @@
+     owner::can_acquire(game)?;
+     let module = mods.iter().find(|m| m.name == NAME).cloned().ok_or("Baritone settings are missing.")?;
+     let command = match command {
+-        Command::Mine if module.p("Source") == "Ore Sim" => Command::Predicted(None),
+         Command::Mine => Command::Visible(module.t("Ores").to_owned()),
+         command => command,
+     };
+@@ -266,10 +265,7 @@
+             }
+             (Source::Visible(blocks), 0x03ff)
+         }
+-        Command::Predicted(override_kinds) => {
+-            if !super::sunset::with(|s| s.is_on("Ore Sim")) { return Err("Turn Ore Sim on first. Baritone does not change its seed or database settings.".into()); }
+-            (Source::Predicted, targets::parse_kinds(override_kinds.as_deref().unwrap_or(module.t("Ores")))?)
+-        }
++        Command::Predicted(_) => return Err("Ore Sim requires the Horizon world generation hook.".into()),
+         _ => return Err("No Baritone job was specified.".into()),
+     };
+     let query = if matches!(source, Source::Goto(_)) {
+@@ -283,7 +279,7 @@
+     // Finish a number-key selection issued before this valid start, before the first tool observation.
+     // Subsequent queued selections are manual overrides and cancel in maintain().
+     game.select_queued_hotbar();
+-    let world = super::sunset_seedcracker::world_id(game);
++    let world = super::sunset_ore_sim::world_id(game);
+     stop(game, StopReason::User);
+     let lease = owner::acquire(game, owner::Owner::Baritone)?;
+     let generation = state(|c| { c.generation = c.generation.wrapping_add(1).max(1); c.generation });
+@@ -578,7 +574,7 @@
+             if let Some(text) = api::baritone_service().and_then(|s| s.full).and_then(|f| (f.status)()) { return Ok(text); }
+             Ok(status())
+         }
+-        Command::Help => Ok(".b / .baritone status | goto <x> <y> <z> | mine [block[,block...]] | mine oresim [ore[,ore...]] | stop | off | targets [1..64] | help. Bare mine uses the Source/Ores settings. The complete original runtime is available through #help, including build, farm, follow, explore, elytra, selections, waypoints and settings; its other commands also accept .b. Ore Sim must already be on. Source notices and engine replacement: docs/baritone.md.".into()),
++        Command::Help => Ok(".b / .baritone status | goto <x> <y> <z> | mine [block[,block...]] | stop | off | targets [1..64] | help. Bare mine uses the Ores setting. The complete original runtime is available through #help, including build, farm, follow, explore, elytra, selections, waypoints and settings; its other commands also accept .b. Source notices and engine replacement: docs/baritone.md.".into()),
+         Command::Stop => { stop(game, StopReason::User); Ok("Baritone stopped; controls released.".into()) }
+         Command::Off => {
+             stop(game, StopReason::Disabled);
+--- a/src/game/baritone_draw.rs
++++ b/src/game/baritone_draw.rs
+@@ -12,7 +12,7 @@
+     if !game.sunset_window() || !game.native_playing() || game.ui.hide_gui || gui_open() || game.player.is_none() { return; }
+     let Some(snapshot) = super::sunset_baritone::draw_snapshot() else { return };
+     let dimension = game.dim.id();
+-    if snapshot.job == 0 || snapshot.world != super::sunset_seedcracker::world_id(game) || snapshot.dimension != dimension { return; }
++    if snapshot.job == 0 || snapshot.world != super::sunset_ore_sim::world_id(game) || snapshot.dimension != dimension { return; }
+     let look = Look::of(module);
+     let width = line_width * bounded(module.n("Line width"), 0.5, 4.0, 1.0) as f32;
+     let mut left = bounded(module.n("Render cap"), 0.0, 2048.0, 256.0) as usize;
+--- a/src/game/baritone_remote.rs
++++ b/src/game/baritone_remote.rs
+@@ -75,7 +75,7 @@
+         if !self.world.loaded(pos[0], pos[2]) { return None; }
+         let effective = self.world.block(pos[0], pos[1], pos[2]).0;
+         let predicted = self.remote.as_ref().and_then(|r| r.predictions.get(&pos))
+-            .map(|p| (p.sequence, p.state as u32));
++            .map(|p| (p.sequence, p.state.0 as u32));
+         Some((effective, predicted))
+     }
+ }
+--- a/src/game/combat_macros.rs
++++ b/src/game/combat_macros.rs
+@@ -632,7 +632,7 @@
+         }
+     }
+     // Native dragon helper already accepts the caller's actual reach.
+-    let dragon = game.remote_dragon_part_hit(eye, dir, entities).map(|(_, distance, _)| distance);
++    let dragon = game.remote_dragon_part_hit_with_pick(eye, dir, entities, &mut crate::game::pick_accumulator::PickAccumulator::new(entities)).map(|(_, distance, _)| distance);
+     drop(offer);
+     if let Some(distance) = dragon {
+         if distance.is_finite()
+--- a/src/game/command_complete.rs
++++ b/src/game/command_complete.rs
+@@ -155,10 +155,9 @@
+     Command { name: "mine", aliases: &[], usage: "<block> [count]|stop", about: "walk to the nearest uncovered blocks of a kind and break them", args: mine },
+     Command { name: "excavate", aliases: &[], usage: "<x1> <y1> <z1> <x2> <y2> <z2>|stop", about: "dig out every block in a box, from the top down", args: excavate },
+     Command { name: "highway", aliases: &[], usage: "<width> [height] [length] [rails] [nofloor]|stop", about: "dig a straight tunnel the way you face and floor it", args: highway },
+-    Command { name: "baritone", aliases: &["b"], usage: "status|goto|mine|stop|off|targets|help", about: "Full Baritone and bounded visible/Ore Sim mining", args: baritone },
++    Command { name: "baritone", aliases: &["b"], usage: "status|goto|mine|stop|off|targets|help", about: "Baritone and visible-block mining", args: baritone },
+     Command { name: "vclip", aliases: &[], usage: "<blocks>", about: "move up or down", args: blocks },
+     Command { name: "hclip", aliases: &[], usage: "<blocks>", about: "move forward", args: blocks },
+-    Command { name: "seed", aliases: &[], usage: "[status|auto|clear|restart|<seed>]", about: "Ore Sim's seed, automatic discovery and progress", args: seed },
+     Command { name: "scan", aliases: &[], usage: "[plugins|details|channels|commands|status|run] [page]", about: "show what Server Scan found", args: scan },
+     Command { name: "relog", aliases: &[], usage: "[delay seconds]", about: "leave and rejoin this multiplayer server once", args: relog },
+     Command { name: "debug", aliases: &[], usage: "[chat lines]", about: "copy a debug report to the clipboard and its Save folder", args: debug },
+@@ -634,7 +633,7 @@
+     const SUBS: &[(&str, &str)] = &[
+         ("status", "what Baritone is doing"),
+         ("goto", "walk to a block"),
+-        ("mine", "mine blocks you can see, or Ore Sim's ores"),
++        ("mine", "mine blocks you can see"),
+         ("stop", "stop and let go of the controls"),
+         ("off", "turn Baritone off"),
+         ("targets", "the mining targets it knows"),
+@@ -645,12 +644,7 @@
+     };
+     match (sub.to_ascii_lowercase().as_str(), rest) {
+         ("goto", coords) => coordinate_step(src, coords),
+-        ("mine", []) => Step::Free {
+-            list: words(&[("oresim", "the ores Ore Sim predicts")]),
+-            usage: "[block[,block...]] | oresim [ore[,ore...]]".into(),
+-            back: 0,
+-        },
+-        ("mine", [w]) if w.eq_ignore_ascii_case("oresim") => free("[ore[,ore...]]"),
++        ("mine", []) => free("[block[,block...]]"),
+         ("targets", []) => free("[1..64]"),
+         ("status" | "stop" | "off" | "help" | "mine" | "targets", _) => Step::Done,
+         (other, _) => Step::Bad(format!("Baritone: no command {other}")),
+@@ -662,23 +656,6 @@
+         [] => free("<blocks>"),
+         [b] if b.parse::<f64>().is_err() => Step::Bad(format!("{b} is not a number of blocks")),
+         _ => Step::Done,
+-    }
+-}
+-
+-fn seed(_: &dyn Source, before: &[&str], _: &str) -> Step {
+-    if !before.is_empty() {
+-        // A seed's text may have spaces.
+-        return Step::Free { list: Vec::new(), usage: "<seed>".into(), back: before.len() };
+-    }
+-    Step::Free {
+-        list: words(&[
+-            ("status", "the seed and the search's progress"),
+-            ("auto", "find the seed by itself"),
+-            ("clear", "forget the seed"),
+-            ("restart", "search again"),
+-        ]),
+-        usage: "[status|auto|clear|restart|<seed>]".into(),
+-        back: 0,
+     }
+ }
+
+--- a/src/game/crosshair_flags.rs
++++ b/src/game/crosshair_flags.rs
+@@ -90,3 +90,15 @@
+         *first = GuiDraw::Fill { x0: 0, y0: 0, x1: 0, y1: 0, color: 0 };
+     }
+ }
++
++// Sunrise lets us take over just the crosshair sprite. Consume the frame
++// once in Sunset's HUD pass and leave the attack indicator to the game.
++pub fn active() -> bool {
++    ACTIVE.get()
++}
++
++pub fn queue() -> bool {
++    let enabled = active();
++    PENDING.set(enabled);
++    enabled
++}
+--- a/src/game/debug.rs
++++ b/src/game/debug.rs
+@@ -17,7 +17,7 @@
+ pub(super) const NAME: &str = "Debug Report";
+ // tools/pack.py writes the commit it packs here; a build straight from the source folder says so.
+ const COMMIT: &str = "unpacked";
+-const HORIZON_PIN: &str = "9defaa0 (main 2e7d2c6 + Sunset's hooks)";
++const SUNRISE_PIN: &str = "@SUNRISE_REVISION@ (stock nightly)";
+
+ pub(super) fn defaults() -> Vec<Module> {
+     vec![
+@@ -130,7 +130,6 @@
+     super::sunset::trigger_report(game, &mut out);
+     super::sunset_player::inventory_report(&mut out);
+     super::sunset_flight::report(&mut out);
+-    super::sunset_streamer_mode::report(&mut out);
+     wire_sequence(&mut out);
+     anticheat(&mut out, &chat);
+     // The packet log gets up to two fifths of the room, the chat what is left.
+@@ -157,7 +156,7 @@
+
+ fn header(out: &mut String, game: &Game<'_>) {
+     let _ = writeln!(out, "\n## Versions and server");
+-    let _ = writeln!(out, "- Sunset: {} (commit {COMMIT}), made for Horizon {HORIZON_PIN}", super::sunset::VERSION);
++    let _ = writeln!(out, "- Sunset: {} (commit {COMMIT}), made for Sunrise {SUNRISE_PIN}", super::sunset::VERSION);
+     let _ = writeln!(
+         out,
+         "- Horizon: {} (commit {})",
+@@ -199,9 +198,7 @@
+     match game.screen {
+         Sc::Playing => "none (playing)",
+         Sc::GameModeSwitcher => "game mode switcher",
+-        Sc::EmoteWheel => "emote wheel",
+         Sc::HudEditor => "HUD widget editor",
+-        Sc::Studio => "Horizon Studio script screen",
+         Sc::Paused => "pause menu",
+         Sc::Options => "options",
+         Sc::Chat => "chat",
+--- a/src/game/default_config.rs
++++ b/src/game/default_config.rs
+@@ -2107,16 +2107,6 @@
+ playeractivitydetector.recentvisits=60
+ playeractivitydetector.chat=true
+ playeractivitydetector.color=Purple
+-oresim.on=false
+-oresim.key=none
+-oresim.seed=
+-oresim.seedsource=Manual
+-oresim.databasefetch=false
+-oresim.crackerthreads=2
+-oresim.chunks=5
+-oresim.ores=coal,copper,iron,lapis,redstone,gold,diamond,emerald,quartz,debris
+-oresim.hideshownores=false
+-oresim.max=4096
+ baritone.on=false
+ baritone.key=none
+ baritone.source=Visible ores
+@@ -2248,26 +2238,6 @@
+ debugreport.packetticks=40
+ debugreport.maxsizekchars=20
+ debugreport.savefolder=debug
+-clientspoofer.on=false
+-clientspoofer.key=none
+-clientspoofer.client=Horizon
+-clientspoofer.protocolpackets=true
+-clientspoofer.custombrand=vanilla
+-clientspoofer.lunarversion=v2.12.0-2349
+-clientspoofer.lunarfabrictag=true
+-clientspoofer.labymodversion=
+-clientspoofer.perserver=
+-clientspoofer.fakeresourcepacks=false
+-clientspoofer.packloadtime=1.5
+-clientspoofer.diagnostics=true
+-streamermode.on=false
+-streamermode.key=none
+-streamermode.hideyourname=true
+-streamermode.yourname=You
+-streamermode.hideothers=true
+-streamermode.othersas=Numbered
+-streamermode.othersname=Player
+-streamermode.alsohide=
+ notifications.on=false
+ notifications.key=none
+ notifications.position=Top right
+@@ -2435,7 +2405,6 @@
+ modules.liquidfiller=true
+ modules.newchunks=true
+ modules.nuker=true
+-modules.oresim=true
+ modules.packetmine=true
+ modules.playeractivitydetector=true
+ modules.portalpatternfinder=true
+@@ -2449,12 +2418,10 @@
+ modules.veinminer=true
+ modules.weatherchanger=true
+ modules.clientsort=true
+-modules.clientspoofer=true
+ modules.debugreport=true
+ modules.friendguard=true
+ modules.notifications=true
+ modules.profiles=true
+-modules.streamermode=true
+ modules.sunsetpresence=true
+ "##;
+
+--- a/src/game/explosive_damage.rs
++++ b/src/game/explosive_damage.rs
+@@ -427,7 +427,7 @@
+         Some(tag) => tags.get(tag).is_some_and(|set| set.contains(damage_type)),
+         None => spec == damage_type,
+     };
+-    if component.bypassed_by.as_deref().is_some_and(|specs| specs.iter().any(|s| matches(s))) {
++    if component.bypassed_by.as_deref().is_some_and(matches) {
+         return Some(0.0);
+     }
+     let mob = game.mobs.iter().find(|m| m.id == target.id)?;
+--- a/src/game/extras.rs
++++ b/src/game/extras.rs
+@@ -127,7 +127,7 @@
+     if fill(|f| f.next.is_some_and(|due| now < due) || (f.last == Some(slot) && roll < 0.8)) {
+         return;
+     }
+-    game.tweak_click(slot, 0, Input::QuickMove);
++    click(game, slot, 0, Input::QuickMove);
+     let cps = (m.n("Fill CPS") - 1.0 + roll * 2.0).clamp(1.0, 20.0);
+     fill(|f| {
+         f.last = Some(slot);
+@@ -203,9 +203,10 @@
+     let views: Vec<Option<ItemStack>> = slots.iter().map(|&s| game.slot_view(s)).collect();
+     let totals = |item: &str| views.iter().flatten().filter(|s| &*s.item == item).map(|s| s.count as usize).sum::<usize>();
+     let registry = &game.res.items().registry_order;
++    let order = game.stock_sort_order();
+     let rank = |s: &ItemStack| -> sunrise_client::inv_sort::Rank {
+         let name = s.custom_name().unwrap_or_else(|| game.pack.names.display_item(&s.item));
+-        let creative = game.creative_screen.order_of(s).unwrap_or(LAST);
++        let creative = sunrise_client::creative::Creative::order_of(&order, s).unwrap_or(LAST);
+         if alt {
+             (registry.iter().position(|r| *r == s.item).unwrap_or(LAST), name)
+         } else if ctrl {
+@@ -298,6 +299,16 @@
+         now
+     });
+     for (slot, quick) in now {
+-        game.tweak_click(slot, 0, if quick { Input::QuickMove } else { Input::Pickup });
+-    }
+-}
++        click(game, slot, 0, if quick { Input::QuickMove } else { Input::Pickup });
++    }
++}
++
++fn click(game: &mut Game<'_>, slot: usize, button: i32, input: Input) {
++    if game.remote.is_some() {
++        game.remote_menu_ops(&[(Some(slot), button, input)]);
++    } else if game.click_open_inventory(Some(slot), button, input)
++        && let Some(container) = game.container
++    {
++        game.container_changed(container);
++    }
++}
+--- a/src/game/hand_view.rs
++++ b/src/game/hand_view.rs
+@@ -518,3 +518,7 @@
+         assert_eq!(index_of(SWINGS, "nonsense"), 0);
+     }
+ }
++
++thread_local! {
++    pub static EQUIP_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
+--- a/src/game/packet_tap.rs
++++ b/src/game/packet_tap.rs
+@@ -457,22 +457,10 @@
+     ENDS.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
+ }
+
+-pub fn seen(serial: u64, events: &[Item]) {
+-    use ::sunset_core::client_brand as brand;
++pub fn seen(events: &[Item]) {
+     let scan_active = SCAN_ACTIVE.load(Ordering::Relaxed);
+     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+     for event in events.iter().filter_map(ev) {
+-        let brand_event = match event {
+-            Event::Reconfiguring => Some(brand::Event::Configuring),
+-            Event::Joined { .. } | Event::Reconfigured(_) => Some(brand::Event::Play),
+-            Event::Brand(name) if name == "horizon" => Some(brand::Event::HorizonBrand),
+-            Event::Packet(packet) if matches!(**packet, C::Login(_)) => Some(brand::Event::Login),
+-            Event::Disconnected { .. } | Event::Transfer { .. } => Some(brand::Event::Closed),
+-            _ => None,
+-        };
+-        if let Some(event) = brand_event {
+-            brand::seen(serial, event);
+-        }
+         // Server Scan: the command tree the server sent (none yet on a new connection).
+         match event {
+             Event::Joined { .. } => crate::game::remote::sunset_server_scan_remote::server_tree(None),
+@@ -492,12 +480,6 @@
+                     crate::game::sunset_util::block_acked(Some(ack.sequence));
+                 }
+             }
+-            _ => {}
+-        }
+-        // Streamer Mode: whose skin each player-list entry came with, as it arrives (a new connection forgets them).
+-        match event {
+-            Event::Joined { .. } => crate::game::sunset_streamer_mode::joined(),
+-            Event::Packet(p) => crate::game::sunset_streamer_mode::packet(p),
+             _ => {}
+         }
+         scan_seen(event, scan_active);
+@@ -990,7 +972,7 @@
+         let new = backtrack_hold(session, new);
+         let new = hold(session, new);
+         let new = stall_hold(session, new);
+-        seen(session.serial(), &new);
++        seen(&new);
+         gui_move_hold(new)
+     } else {
+         let new = backtrack_hold(session, new);
+--- a/src/game/player.rs
++++ b/src/game/player.rs
+@@ -1414,15 +1414,15 @@
+         block: info.as_ref().and_then(|i| i.block).is_some_and(|b| game.res.facts().get(b).full_collision),
+         food: info.as_ref().and_then(|i| i.food).map_or(0.0, |(nutrition, saturation)| nutrition as f32 + saturation),
+         max_stack: info.as_ref().map_or(64, |i| i.max_stack),
+-        meta: component_fingerprint(stack),
++        meta: component_fingerprint(stack, game.res.items()),
+     }
+ }
+
+ // Network Wire bookkeeping includes the original stack count; bundle selection is runtime-only. Neither belongs
+ // in component equality. Use Horizon's saved component representation, with canonical compound ordering.
+-fn component_fingerprint(stack: &sunrise_client::items::ItemStack) -> u64 {
++fn component_fingerprint(stack: &sunrise_client::items::ItemStack, items: &sunrise_client::items::Items) -> u64 {
+     use std::hash::{Hash, Hasher};
+-    sunrise_client::item_data::encode_components(stack).map_or(0, |tag| {
++    sunrise_client::item_data::encode_components(stack, items).map_or(0, |tag| {
+         let mut h = std::collections::hash_map::DefaultHasher::new();
+         sunrise_client::item_data::canon_tag(&tag).hash(&mut h);
+         h.finish() | 1
+@@ -1437,6 +1437,7 @@
+
+     #[test]
+     fn network_bookkeeping_does_not_split_compatible_stacks() {
++        let items = sunrise_client::items::Items::default();
+         let mut a = ItemStack::new("minecraft:stone", 10);
+         let original_a = a.clone();
+         a.data_mut().wire = Wire::new(original_a, Arc::from([1u8]));
+@@ -1444,12 +1445,12 @@
+         let original_b = b.clone();
+         b.data_mut().wire = Wire::new(original_b, Arc::from([2u8]));
+         assert!(a.same_item_same_components(&b));
+-        assert_eq!(component_fingerprint(&a), component_fingerprint(&b));
++        assert_eq!(component_fingerprint(&a, &items), component_fingerprint(&b, &items));
+         b.enchant("minecraft:sharpness", 2);
+-        assert_ne!(component_fingerprint(&a), component_fingerprint(&b));
+-        let before = component_fingerprint(&b);
++        assert_ne!(component_fingerprint(&a, &items), component_fingerprint(&b, &items));
++        let before = component_fingerprint(&b, &items);
+         b.enchant("minecraft:sharpness", 3);
+-        assert_ne!(before, component_fingerprint(&b), "changes inside existing extra data invalidate plans too");
++        assert_ne!(before, component_fingerprint(&b, &items), "changes inside existing extra data invalidate plans too");
+     }
+ }
+
+@@ -1675,7 +1676,7 @@
+         match stack {
+             Some(s) => {
+                 (&*s.item, s.count, s.damage).hash(&mut h);
+-                component_fingerprint(s).hash(&mut h);
++                component_fingerprint(s, game.res.items()).hash(&mut h);
+             }
+             None => 0u8.hash(&mut h),
+         }
+--- a/src/game/remote_seq.rs
++++ b/src/game/remote_seq.rs
+@@ -46,7 +46,7 @@
+ // click with it before pressing.
+ pub(crate) fn places_into(game: &mut Game<'_>, hit: &crate::game::Hit, slot: usize) -> Option<[i32; 3]> {
+     let stack = game.stack_in(slot)?.clone();
+-    game.remote_can_place(hit, &stack).map(|(pos, _)| [pos.x, pos.y, pos.z])
++    game.remote_can_place(hit, &stack).map(|place| [place.pos.x, place.pos.y, place.pos.z])
+ }
+
+ // Telly clicks immediately before the movement pass. The native use owns sequencing, inventory consumption,
+@@ -148,49 +148,6 @@
+     })
+ }
+
+-// Streamer Mode: one entry of the server's player list, or a player in the world (entity) with no entry.
+-pub(crate) struct RosterEntry {
+-    pub uuid: u128,
+-    pub name: String,
+-    // The tab list's display name as plain text, when it has one (a nickname may be in it).
+-    pub display: Option<String>,
+-    // Shown on the tab list (a player-list entry the server lists).
+-    pub listed: bool,
+-    // Yours (your profile's entry).
+-    pub own: bool,
+-}
+-
+-// Streamer Mode: your profile name and the player list's entries, then the players in the world that have no entry.
+-pub(crate) fn roster(game: &Game<'_>) -> (Option<String>, Vec<RosterEntry>) {
+-    let Some(r) = game.remote.as_ref() else {
+-        return (None, Vec::new());
+-    };
+-    let mut out: Vec<RosterEntry> = r.tab_players.values().map(|t| RosterEntry {
+-        uuid: t.uuid,
+-        name: t.name.clone(),
+-        display: t.display_name.as_ref().map(sunrise_client::scoreboard::comp_text).map(|text| text.plain()),
+-        listed: r.listed.contains(&t.uuid),
+-        own: t.uuid == r.profile,
+-    }).collect();
+-    for (id, name) in &r.level_player_names {
+-        let uuid = r.level_players.get(id).copied().unwrap_or(0);
+-        if uuid != 0 && r.tab_players.contains_key(&uuid) {
+-            continue;
+-        }
+-        out.push(RosterEntry { uuid, name: name.clone(), display: None, listed: false, own: uuid != 0 && uuid == r.profile });
+-    }
+-    (Some(r.profile_name.clone()), out)
+-}
+-
+-// Streamer Mode: what changes when a player joins, leaves or appears in the world (cheap enough for every frame).
+-pub(crate) fn players_changed_key(game: &Game<'_>) -> u128 {
+-    game.remote.as_ref().map_or(0, |r| {
+-        let listed = r.tab_players.keys().fold(0u128, |a, k| a ^ k.rotate_left(17));
+-        let level = r.level_player_names.keys().fold(0u128, |a, &k| a.wrapping_add(k as u128 * 0x9e37_79b9));
+-        listed ^ level ^ ((r.tab_players.len() as u128) << 96) ^ ((r.level_player_names.len() as u128) << 64)
+-    })
+-}
+-
+ // @@sunset-meshcache
+ // These fields belong to game::remote, so access stays in that module.
+ type MeshLease = std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<sunrise_protocol::connection::Counters>>>>;
+--- a/src/game/render.rs
++++ b/src/game/render.rs
+@@ -38,9 +38,7 @@
+             .pick("List", &["Simple", "Advanced"])
+             .text("Blocks", ORES)
+             .bool("Show water", false)
+-            .bool("Show lava", false)
+-            .bool("Show placed blocks", false)
+-            .num("Placed blocks kept", 2000.0, 100.0, 10000.0, 100.0),
++            .bool("Show lava", false),
+         Module::new("Clear Water", Render, "See-through water.")
+             .num("Opacity", 30.0, 0.0, 100.0, 5.0)
+             .num("Lighter tint", 50.0, 0.0, 100.0, 5.0)
+@@ -673,11 +671,11 @@
+     // clear it with the option off).
+     if flag("Hide fog") || super::sunset_atmosphere::custom_fog() {
+         if rs(|r| r.fog_before.is_none()) {
+-            rs(|r| r.fog_before = Some(game.settings.horizon.fog));
+-        }
+-        game.settings.horizon.fog = false;
++            rs(|r| r.fog_before = Some(game.settings.sunrise.fog));
++        }
++        game.settings.sunrise.fog = false;
+     } else if let Some(before) = rs(|r| r.fog_before.take()) {
+-        game.settings.horizon.fog = before;
++        game.settings.sunrise.fog = before;
+     }
+     // Particles: all of them, or the listed types, never made.
+     let listed = m.as_ref().map_or("", |m| m.t("Particles"));
+@@ -850,7 +848,7 @@
+     if changed || ((key.1 > 0 || after_reload) && game.ticks % 20 == 0) {
+         game.refresh_biome_colors();
+     }
+-    // The opacity is in the sprites' pixels (the fork's filter_sprites, sunset_core::water::fade_sprite), so a change
++    // The opacity is in the sprites' pixels (the sprite layout hook), so a change
+     // reloads the resources: at once when the water is whole again, a second after the slider last moved otherwise.
+     if level_was != key.0 {
+         let wait = if key.0 as usize >= w::STEPS { 0 } else { 20 };
+@@ -865,15 +863,6 @@
+
+ static WATER_RELOAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ static WATER_RELOAD_DUE: AtomicBool = AtomicBool::new(false);
+-
+-// The fork's hooks this module answers, installed once (called every frame).
+-pub fn register() {
+-    static ONCE: std::sync::Once = std::sync::Once::new();
+-    ONCE.call_once(|| {
+-        sunrise_client::sprites::filter_sprites(::sunset_core::water::fade_sprite);
+-        sunrise_client::mesher::show_hidden_at(::sunset_core::xray::placed_in);
+-    });
+-}
+
+ // Show placed blocks: where your own placing put a block, oldest first, for the world or server they are in (kept
+ // in the mod's data folder), and the places a block was just placed on, with what was there and until which tick
+--- a/src/game/runtime_catalog.rs
++++ b/src/game/runtime_catalog.rs
+@@ -780,7 +780,6 @@
+     v.extend(super::sunset_sound_detector::defaults());
+     v.extend(super::sunset_gear::defaults());
+     v.extend(super::sunset_new_chunks::defaults());
+-    v.extend(super::sunset_ore_sim::defaults());
+     v.push(super::sunset_baritone::defaults());
+     v.extend(super::sunset_world_parity::defaults());
+     v.extend(super::sunset_vehicle::defaults());
+@@ -788,8 +787,6 @@
+     v.extend(super::sunset_server_scan::defaults());
+     v.extend(super::sunset_extras::defaults());
+     v.extend(super::sunset_debug::defaults());
+-    v.extend(super::sunset_client_spoofer::defaults());
+-    v.extend(super::sunset_streamer_mode::defaults());
+     v.push(Module::new(PACKET_ORDER, Category::Client,
+         "Sends actions made after the tick's move packet at the next tick's start, before its move. For Grim's Post check.").on());
+     v.extend(super::sunset_toast::defaults());
+--- a/src/game/runtime_commands.rs
++++ b/src/game/runtime_commands.rs
+@@ -46,7 +46,6 @@
+     (".set <module> <setting> <value>", "change a setting"),
+     (".vanish debug", "show passive AntiVanish HorizonSMP evidence diagnostics"),
+     (".staffcheck [test [x y z]]", "what explained the pushes Anti Vanish's Staff check saw; test sends it a fake one"),
+-    (".seed [status|auto|clear|restart|seed text]", "Ore Sim's seed, automatic discovery and progress; manual text always wins"),
+     (".movementpreset <subtle|balanced|aggressive>", "apply explicit movement settings"),
+     (".bind <module> <key|mouse4|none>", "bind a key or mouse button to a module"),
+     (".binds", "list the binds"),
+@@ -69,7 +68,7 @@
+     (".mine <block> [count]|stop", "walk to the nearest uncovered blocks of a kind (diamond, iron, log, a block id) within 32 and break them; a movement key stops it, a screen holds it"),
+     (".excavate <x1> <y1> <z1> <x2> <y2> <z2>|stop", "dig out every block in a box (up to 64 a side) from the top down with what you hold; blocks over a drop or beside lava or water are left; a movement key stops it, a screen holds it"),
+     (".highway <width> [height] [length] [rails] [nofloor]|stop", "dig a straight tunnel the way you face (1-5 wide, 2-5 high), fill holes in its floor from the hotbar and walk on; lava or water ends it, a movement key stops it, a screen holds it"),
+-    (".b / .baritone status|goto|mine|stop|off|targets|help", "Full Baritone and bounded visible/Ore Sim mining, bundled with Sunset"),
++    (".b / .baritone status|goto|mine|stop|off|targets|help", "Baritone commands and visible-block mining"),
+ ];
+
+ // Every module off and their pending work dropped (Panic, and the plugin API's stop_everything).
+@@ -171,7 +170,6 @@
+         if !native_input.0.contains(&k) { game.keys.remove(&k); }
+     }
+     super::sunset_server_scan::disabled();
+-    ::sunset_core::client_brand::clear();
+     super::agent::sunset_goto::cancel(game, "stopped by Panic");
+     super::sunset_gui_move::shutdown(game);
+     combat_cleanup(game);
+@@ -220,11 +218,8 @@
+     super::sunset_sound_detector::tick(game, None);
+     super::sunset_gear::tick(game, &[]);
+     super::sunset_new_chunks::tick(game, &[]);
+-    super::sunset_seedcracker::stop();
+-    super::sunset_ore_sim::stop();
+     super::sunset_hud_bars::tick(game, &[], false);
+     super::sunset_hud_bars::chat_closed();
+-    super::sunset_streamer_mode::frame(game);
+     if let Some((yaw, pitch)) = restore {
+         game.yaw = yaw;
+         game.pitch = pitch;
+@@ -537,44 +532,37 @@
+     true
+ }
+
+-// Setting edits shared by the command and config compatibility tests. Automatic results never use this path.
+-pub(super) fn seed_settings(state: &mut State, text: &str) {
+-    match text.to_ascii_lowercase().as_str() {
+-        "auto" => {
+-            State::set_field(&mut state.modules, "oresim.seed", "");
+-            State::set_field(&mut state.modules, "oresim.seedsource", "Auto-crack");
+-        }
+-        "clear" => State::set_field(&mut state.modules, "oresim.seed", ""),
+-        _ => {
+-            State::set_field(&mut state.modules, "oresim.seed", text);
+-            State::set_field(&mut state.modules, "oresim.seedsource", "Manual");
+-        }
+-    }
+-}
+-
+-fn seed_command(game: &mut Game<'_>, args: &[&str]) {
+-    let text = args.join(" ");
+-    match text.to_ascii_lowercase().as_str() {
+-        "" | "status" => {}
+-        "restart" => {
+-            super::sunset_baritone::source_changed(game);
+-            super::sunset_seedcracker::restart();
+-            super::sunset_ore_sim::stop();
+-            say(game, "Ore Sim seed: automatic observations cleared; the next eligible tick starts a fresh run. Manual text is unchanged.");
+-            return;
+-        }
+-        _ => {
+-            super::sunset_baritone::source_changed(game);
+-            with(|s| seed_settings(s, &text));
+-            super::sunset_seedcracker::stop();
+-            super::sunset_ore_sim::stop();
+-            save(game);
+-        }
+-    }
+-    let module = with(|s| s.module(super::sunset_ore_sim::NAME).cloned());
+-    if let Some(module) = module {
+-        for line in super::sunset_ore_sim::status(game, &module) { say(game, &line); }
+-    }
++thread_local! {
++    static RELOG: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
++}
++
++fn retry_line<'a>(game: &'a mut Game<'_>) -> Option<&'a mut Option<String>> {
++    use sunrise_client::{multiplayer::Screen, title::Mode};
++    match &mut game.title.as_mut()?.mode {
++        Mode::Multiplayer(Screen::Disconnected { retry, .. }) => Some(retry),
++        _ => None,
++    }
++}
++
++// Keep the address in the game's own one-shot retry slot. Back and a new
++// connection clear the offer, so a stale deadline cannot reconnect later.
++pub(crate) fn wait_for_relog(game: &mut Game<'_>) -> bool {
++    let Some(at) = RELOG.take() else { return false };
++    if game.retry_due.is_none() {
++        return false;
++    }
++    if !::sunset_core::lifecycle::RUNTIME.running() {
++        game.retry_due = None;
++        return false;
++    }
++    let Some(Some(line)) = retry_line(game) else { return false };
++    let remaining = at.saturating_duration_since(std::time::Instant::now());
++    if remaining.is_zero() {
++        return false;
++    }
++    *line = format!("Rejoining in {:.1} s", remaining.as_secs_f64());
++    RELOG.set(Some(at));
++    true
+ }
+
+ fn relog_command(game: &mut Game<'_>, args: &[&str]) {
+@@ -586,21 +574,21 @@
+         say(game, "Usage: .relog [delay seconds] (a finite non-negative duration).");
+         return;
+     };
+-    let Some(remote) = game.remote.as_ref().filter(|_| game.integrated.is_none() && !game.realm_session) else {
++    let Some(server) = game.last_connection.clone().filter(|_| {
++        game.remote.is_some() && game.integrated.is_none() && !game.realm_session
++    }) else {
+         say(game, "Relog needs an active multiplayer server connection (not single player or Realms).");
+         return;
+-    };
+-    let retry = sunrise_client::reconnect::Retry {
+-        address: remote.session.address.clone(), name: remote.session.name.clone(),
+-        lan: game.server_is_lan(), at, attempt: 1,
+     };
+     if let Err(error) = game.leave_server(Some("Rejoining the server.".into())) {
+         say(game, &format!("Relog could not leave: {error}"));
+         return;
+     }
+-    // Use Horizon's existing countdown, Back button and reconnect path. No module,
+-    // saved timer, background loop or automatic-reconnect preference is added.
+-    game.offer_reconnect(Some(retry));
++    if let Some(line) = retry_line(game) {
++        *line = Some("Rejoining the server.".into());
++        game.retry_due = Some(server);
++        RELOG.set(Some(at));
++    }
+ }
+
+ pub(super) fn run(game: &mut Game<'_>, args: &[&str]) {
+@@ -618,7 +606,7 @@
+     };
+     match cmd.as_str() {
+         "relog" => relog_command(game, &args[1..]),
+-        "seed" => seed_command(game, &args[1..]),
++        "seed" => say(game, "Ore Sim requires the Horizon world generation hook."),
+         "auradebug" => say(game, &super::sunset_aura::diagnostics()),
+         "elytratarget" => say(game, &super::sunset_elytra_target::diagnostics()),
+         "antibotdebug" => {
+@@ -750,25 +738,19 @@
+                     let m = &mut s.modules[i];
+                     let setting = &mut m.settings[at];
+                     let alias = m.name == "Kill Aura" && setting.name == "Shield";
+-                    let seed_changed = m.name == "Ore Sim" && matches!(setting.name, "Seed" | "Seed source" | "Database fetch" | "Cracker threads");
+                     let parsed = setting.parse(value);
+                     let shown = setting.shown();
+                     if parsed && alias {
+                         let on = m.b("Shield").to_string();
+                         if let Some(s) = m.settings.iter_mut().find(|s| s.name == "Shield block") { s.parse(&on); }
+                     }
+-                    Some((parsed, shown, seed_changed))
++                    Some((parsed, shown))
+                 })
+             });
+             match result {
+                 None => say(game, "No such setting. Try .settings <module>"),
+-                Some((false, shown, _)) => say(game, &format!("Could not read {value}. Now {shown}")),
+-                Some((true, shown, seed_changed)) => {
+-                    if seed_changed {
+-                        super::sunset_baritone::source_changed(game);
+-                        super::sunset_seedcracker::stop();
+-                        super::sunset_ore_sim::stop();
+-                    }
++                Some((false, shown)) => say(game, &format!("Could not read {value}. Now {shown}")),
++                Some((true, shown)) => {
+                     save(game);
+                     say(game, &shown);
+                 }
+@@ -845,10 +827,6 @@
+                     s.modules[i].name
+                 });
+                 if name == "Server Scan" { super::sunset_server_scan::disabled(); }
+-                if name == "Ore Sim" {
+-                    super::sunset_seedcracker::stop();
+-                    super::sunset_ore_sim::stop();
+-                }
+                 save(game);
+                 say(game, &format!("{name} reset."));
+             }
+--- a/src/game/runtime_gui.rs
++++ b/src/game/runtime_gui.rs
+@@ -289,7 +289,6 @@
+         "W Tap" => "wtap w-tap s tap",
+         "Jump Reset" => "auto jump reset jumpreset",
+         "New Chunks" => "newer new chunks chunk trail trouser palette",
+-        "Ore Sim" => "ore simulation oresimulation seed xray anti xray antixray ores diamonds",
+         "Rotations" => "rotation no rotate norotate yaw lock pitch lock look lock",
+         "Player Activity Detector" => "online player activity detector",
+         "Base Finder" => "trouser stash base hunting hidden bases underground",
+@@ -307,8 +306,6 @@
+         "Zoom" => "wi zoom spyglass",
+         "Panic" => "disable all off hide",
+         "Debug Report" => "debug report bug report clipboard copy log flags anticheat alerts packets",
+-        "Streamer Mode" => "streamer mode name protect nameprotect hide names nick nickname privacy",
+-        "Client Spoofer" => "client spoofer brand spoof client brand vanilla fabric lunar client apollo badlion labymod feather forge neoforge channels",
+         "Chest Stealer" => "auto steal autosteal loot",
+         "Liquid Filler" => "auto drain autodrain drain bucket scoop water lava cobweb",
+         "Auto Tool" => "auto pickaxe autopickaxe tool swap pickaxe below",
+--- a/src/game/runtime_menu.rs
++++ b/src/game/runtime_menu.rs
+@@ -221,11 +221,6 @@
+     }
+     if !on {
+         match name {
+-            "Ore Sim" => {
+-                super::sunset_baritone::source_changed(game);
+-                super::sunset_seedcracker::stop();
+-                super::sunset_ore_sim::stop();
+-            }
+             "Scaffold" => {
+                 with(|s| s.scaffold_stack = None);
+                 restore_scaffold_rotation(game);
+--- a/src/game/runtime_module.rs
++++ b/src/game/runtime_module.rs
+@@ -303,8 +303,6 @@
+             "Kill Aura" => Some(num(self.n("Range"))),
+             "Fast Place" => Some(num(self.n("Speed"))),
+             "Speed" | "Criticals" | "Fake Lag" => Some(self.p("Mode").to_owned()),
+-            "Client Spoofer" => Some(self.p("Client").to_owned()),
+-            "Ore Sim" => super::sunset_ore_sim::info(self),
+             "Baritone" => super::sunset_baritone::info(self),
+             "Auto Sell" | "Auction Sniper" => super::sunset_auction::info(self),
+             "Offhand" if self.b("Show totem count") => Some(super::sunset_combat_inventory::totem_count().to_string()),
+@@ -320,7 +318,6 @@
+         }
+         let advanced = self.b("Advanced");
+         match self.name {
+-            "Ore Sim" if matches!(name, "Database fetch" | "Cracker threads") => self.p("Seed source") == "Auto-crack",
+             // Kill Aura's and Trigger Bot's Shield: its settings with it on.
+             "Kill Aura" if name == "Shield" => false, // Retained compatibility alias, superseded by Shield block.
+             // 1.9+ blocks with a shield (Shield block, then its settings); 1.8 with the sword (AutoBlock).
+@@ -329,22 +326,6 @@
+             "Kill Aura" if name == "Legacy reblock delay" => self.p("Version") == "1.8" && self.p("AutoBlock") == "Packet",
+             "Trigger Bot" if name.starts_with("Shield ") => self.b("Shield"),
+             "Anti Void" if name == "Fall distance" => self.p("Mode") == "Blink",
+-            // Streamer Mode: what shows in place of a name, with that name hidden.
+-            "Streamer Mode" => match name {
+-                "Your name" => self.b("Hide your name"),
+-                "Others as" | "Others' name" => self.b("Hide others"),
+-                _ => true,
+-            },
+-            // Client Spoofer: a profile's own settings with it picked (all of them with Per server set).
+-            "Client Spoofer" => {
+-                let picked = |profile: &str| self.p("Client") == profile || !self.t("Per server").trim().is_empty();
+-                match name {
+-                    "Custom brand" => picked("Custom"),
+-                    "Lunar version" | "Lunar Fabric tag" => picked("Lunar Client"),
+-                    "LabyMod version" => picked("LabyMod"),
+-                    _ => true,
+-                }
+-            }
+             "Auto Sign" => super::sunset_auto_sign::visible(self, name),
+             "Auto Sell" => match name {
+                 "Shop command" | "Shop title" | "Stacks per visit" => self.p("Mode") == "Shop",
+--- a/src/game/runtime_overlays.rs
++++ b/src/game/runtime_overlays.rs
+@@ -19,7 +19,6 @@
+     super::sunset_render::overlay(game, cam, mods, out, lw);
+     super::sunset_meshcache_warm::draw(game, cam, mods, lw, out);
+     super::sunset_new_chunks::draw(cam, mods, out);
+-    super::sunset_ore_sim::draw(game, cam, mods, out, lw);
+     super::sunset_baritone_draw::draw(game, cam, mods, out, lw);
+     super::sunset_hunting::draw(cam, mods, out, lw);
+     super::sunset_light_scan::draw(cam, mods, out, lw);
+--- a/src/game/runtime_state.rs
++++ b/src/game/runtime_state.rs
+@@ -682,10 +682,8 @@
+
+ pub(super) fn running() -> bool { RUNTIME.running() }
+
+-// Panic. The first call closes every Sunset entry point at once (each hook checks `running()`)
+-// and takes Sunset out of Options > Mods and the launcher's list; the cleanup itself waits until
+-// no plugin callback is still executing (a callback may have asked for the stop), then
+-// `finish_shutdown` runs it once from whichever entry point comes next on the game thread.
++// Stop callbacks after the last running handler returns. The installed mod
++// stays visible in the game and launcher for the entire session.
+ pub(super) fn shutdown(game: &mut Game<'_>, why: &str) {
+     super::sunset_baritone::stop(game, super::sunset_baritone::StopReason::Panic);
+     if RUNTIME.request_stop() {
+@@ -697,8 +695,6 @@
+         // The menu closes now (and gives the game back its cursor); the HUD stops drawing with
+         // `running()`, its state is cleared with the rest.
+         if gui_open() { close_gui(game); }
+-        unlist(game);
+-        super::sunset_session::hide(ID);
+     }
+     finish_shutdown(game);
+ }
+@@ -711,19 +707,9 @@
+     super::sunset_api::stopped(game, &why);
+     // Stop handlers may use the API for cleanup, but cannot leave modules on.
+     with(|s| { for m in &mut s.modules { m.on = false; } sync_flags(s); });
+-    // Stop handlers ran after the first unlist; a row they could have caused goes too.
+-    unlist(game);
+     RUNTIME.finish_stop();
+ }
+
+-// Sunset's row leaves Options > Mods for this session: the row list (`ModList::installed`, which
+-// is never saved), and the options screen's pages and waiting key that pointed at it. The mod
+-// stays built in and on (`horizon-mods.txt` is untouched); `listed` adds no row again.
+-fn unlist(game: &mut Game<'_>) {
+-    let Some(i) = mod_index(game) else { return; };
+-    game.settings.mods.installed.remove(i);
+-    crate::game::sunset_mod_rows::removed(&mut game.ui.options, i);
+-}
+ // The server takes one position packet per tick and disconnects a client that
+ // sends more ("Invalid move player packet received"). Criticals hops over three
+ // ticks instead: stages 1 to 3 turn the next position packets into the hop up
+--- a/src/game/runtime_tests.rs
++++ b/src/game/runtime_tests.rs
+@@ -100,98 +100,6 @@
+         assert!(!b::execution_changed(&before, state.module("Baritone").unwrap()));
+         state.load_profile("baritone.allowbreak=false\n");
+         assert!(b::execution_changed(&before, state.module("Baritone").unwrap()));
+-    }
+-}
+-
+-#[cfg(test)]
+-mod ore_sim_config_tests {
+-    use super::super::sunset::*;
+-    use super::super::sunset_ore_sim::manual_seed;
+-
+-    #[test]
+-    fn old_ore_sim_config_and_profiles_keep_all_manual_fields() {
+-        let old = "oresim.on=true\noresim.key=key.keyboard.o\noresim.seed=-8675309\noresim.chunks=2\noresim.ores=diamond,debris\noresim.hideshownores=true\noresim.max=512\n";
+-        let mut state = State::new();
+-        state.load_text(old);
+-        let module = state.module("Ore Sim").unwrap();
+-        assert!(module.on && module.b("Hide shown ores"));
+-        assert_eq!(module.key.as_deref(), Some("key.keyboard.o"));
+-        assert_eq!(manual_seed(module), Some(-8675309));
+-        assert_eq!((module.n("Chunks"), module.n("Max")), (2.0, 512.0));
+-        assert_eq!(module.t("Ores"), "diamond,debris");
+-        assert_eq!(module.p("Seed source"), "Manual");
+-        assert!(!module.b("Database fetch"));
+-        let profile = format!("{}\n{old}", super::super::sunset_profiles::HEADER);
+-        let checked = state.check_profile(&profile).unwrap();
+-        assert!(checked.skipped.is_empty(), "{:?}", checked.skipped);
+-        let mut from_profile = State::new();
+-        from_profile.load_profile(&checked.body);
+-        let mut loaded = State::new();
+-        loaded.load_text(&state.save_text());
+-        assert_eq!(from_profile.module("Ore Sim"), Some(module));
+-        assert_eq!(loaded.module("Ore Sim"), Some(module));
+-        from_profile.load_profile("oresim.on=false\n");
+-        assert!(!from_profile.is_on("Ore Sim"));
+-        assert_eq!(manual_seed(from_profile.module("Ore Sim").unwrap()), Some(-8675309));
+-    }
+-
+-    #[test]
+-    fn automatic_settings_round_trip_and_old_profiles_overlay_them() {
+-        let mut state = State::new();
+-        let defaults = state.module("Ore Sim").unwrap();
+-        let shown = |module: &Module, name: &str| module.setting_visible(module.settings.iter().position(|s| s.name == name).unwrap());
+-        assert!(!defaults.on && !defaults.b("Database fetch"));
+-        assert!(shown(defaults, "Seed") && shown(defaults, "Seed source"));
+-        assert!(!shown(defaults, "Database fetch") && !shown(defaults, "Cracker threads"));
+-        state.load_text("oresim.seedsource=Auto-crack\noresim.databasefetch=true\noresim.crackerthreads=3\n");
+-        let module = state.module("Ore Sim").unwrap();
+-        assert!(shown(module, "Seed") && shown(module, "Database fetch") && shown(module, "Cracker threads"));
+-        assert_eq!(manual_seed(module), None);
+-        let mut loaded = State::new();
+-        loaded.load_text(&state.save_text());
+-        let mut from_profile = State::new();
+-        from_profile.load_profile(&state.profile_text());
+-        assert_eq!(loaded.module("Ore Sim"), Some(module));
+-        assert_eq!(from_profile.module("Ore Sim"), Some(module));
+-        // An old profile has no new fields: its nonempty Seed still overrides an explicitly selected Auto mode.
+-        from_profile.load_profile("oresim.seed=0\noresim.chunks=4\noresim.on=true\n");
+-        let overlay = from_profile.module("Ore Sim").unwrap();
+-        assert_eq!(overlay.p("Seed source"), "Auto-crack");
+-        assert!(overlay.b("Database fetch"));
+-        assert_eq!(overlay.n("Cracker threads"), 3.0);
+-        assert_eq!(manual_seed(overlay), Some(0));
+-        assert_eq!(overlay.info().as_deref(), Some("Manual override"));
+-        assert!(from_profile.profile_text().contains("oresim.seed=0\n"));
+-    }
+-
+-    #[test]
+-    fn seed_command_preserves_enable_state_and_manual_java_seed_parsing() {
+-        let mut state = State::new();
+-        for (text, value) in [("0", 0), ("-9223372036854775808", i64::MIN), ("A😀", 1_835_364)] {
+-            seed_settings(&mut state, "auto");
+-            seed_settings(&mut state, text);
+-            let module = state.module("Ore Sim").unwrap();
+-            assert!(!module.on, "setting a seed does not enable Ore Sim");
+-            assert_eq!(module.p("Seed source"), "Manual");
+-            assert_eq!(module.t("Seed"), text);
+-            assert_eq!(manual_seed(module), Some(value));
+-        }
+-        State::set_field(&mut state.modules, "oresim.on", "true");
+-        seed_settings(&mut state, "auto");
+-        let module = state.module("Ore Sim").unwrap();
+-        assert!(module.on);
+-        assert_eq!(module.p("Seed source"), "Auto-crack");
+-        assert_eq!(manual_seed(module), None);
+-        State::set_field(&mut state.modules, "oresim.seed", "0");
+-        assert_eq!(state.module("Ore Sim").unwrap().info().as_deref(), Some("Manual override"));
+-        seed_settings(&mut state, "clear");
+-        assert_eq!(state.module("Ore Sim").unwrap().p("Seed source"), "Auto-crack");
+-        seed_settings(&mut state, "123");
+-        seed_settings(&mut state, "clear");
+-        let module = state.module("Ore Sim").unwrap();
+-        assert_eq!(module.p("Seed source"), "Manual");
+-        assert_eq!(manual_seed(module), None);
+-        assert!(module.on, "clearing a seed does not toggle Ore Sim");
+     }
+ }
+
+--- a/src/game/runtime_tick.rs
++++ b/src/game/runtime_tick.rs
+@@ -15,7 +15,6 @@
+     let in_order = running() && game.native_on(ID) && with(|s| s.module(PACKET_ORDER).is_some_and(|m| m.on));
+     order_tick_start(game, in_order);
+     finish_shutdown(game);
+-    super::sunset_client_spoofer::observe();
+     super::sunset_baritone::maintain(game);
+     if !running() { return; }
+     sync_binds(game);
+@@ -359,7 +358,7 @@
+             options.selected_key.is_none()
+                 && !matches!(options.page(), Page::Video | Page::Controls | Page::KeyBinds | Page::Language | Page::Packs)
+         }
+-        Screen::Creative => m.p("Mode") != "GrimAC" && game.creative_screen.tabs.get(game.creative_screen.selected).is_some_and(|t| !t.search),
++        Screen::Creative => m.p("Mode") != "GrimAC" && !game.creative_screen.tab().search,
+         _ => false,
+     }
+ }
+@@ -372,8 +371,6 @@
+     // Game in this process; its missing player/window must not retire the window client's workers.
+     if game.sunset_window() {
+         super::sunset_baritone::post_tick(game);
+-        super::sunset_seedcracker::maintain(game);
+-        super::sunset_ore_sim::maintain(game);
+     }
+     finish_shutdown(game);
+     if !running() { return; }
+@@ -824,14 +821,11 @@
+     super::sunset_sound_detector::tick(game, mods.iter().find(|m| m.name == super::sunset_sound_detector::NAME && m.on));
+     super::sunset_gear::tick(game, &mods);
+     super::sunset_new_chunks::tick(game, &mods);
+-    super::sunset_seedcracker::tick(game, get(super::sunset_ore_sim::NAME));
+-    super::sunset_ore_sim::tick(game, &mods);
+     super::sunset_world_parity::tick(game, &mods);
+     super::sunset_packet_mine::tick(game);
+     super::sunset_extras::tick(game, &mods);
+     super::sunset_vanish::tick(game, mods.iter().find(|m| m.name == "Anti Vanish" && m.on));
+     super::sunset_server_scan::tick(game, mods.iter().find(|m| m.name == "Server Scan" && m.on));
+-    super::sunset_client_spoofer::tick(game, mods.iter().find(|m| m.name == super::sunset_client_spoofer::NAME && m.on));
+     crit_tick(game);
+     // Elytra Target's look first: Kill Aura hits by it.
+     super::sunset_elytra_target::post_tick(game);
+--- a/src/game/sidebar.rs
++++ b/src/game/sidebar.rs
+@@ -927,7 +927,7 @@
+         "Server",
+         "server",
+         &[
+-            ("Intel", &["Server Scan", "Staff List", "Anti Vanish", "Notifier", "Base Guard", "Sound Detector", "Client Spoofer"]),
++            ("Intel", &["Server Scan", "Staff List", "Anti Vanish", "Notifier", "Base Guard", "Sound Detector"]),
+             (
+                 "Hunting",
+                 &[
+@@ -946,7 +946,7 @@
+             (
+                 "Client",
+                 &[
+-                    "Profiles", "ClickGUI", "Modules", "Notifications", "Streamer Mode", "Sunset Presence", "Debug Report", "Panic",
++                    "Profiles", "ClickGUI", "Modules", "Notifications", "Sunset Presence", "Debug Report", "Panic",
+                     "Gooning",
+                 ],
+             ),
+--- a/src/game/tab_marks.rs
++++ b/src/game/tab_marks.rs
+@@ -1,4 +1,4 @@
+-// HUD's Tab game modes (and Sunset Presence's sun) and Streamer Mode's names on a server: the marks go into the listed players' tab-list names,
++// HUD's Tab game modes (and Sunset Presence's sun) on a server: the marks go into the listed players' tab-list names,
+ // each tick, over the names the server gave (kept here, so a mark taken away or a new name from the server shows as
+ // it is). The tab list's own drawing can't be changed on this build.
+ use std::collections::HashMap;
+@@ -34,14 +34,7 @@
+         let mut one = [p.clone()];
+         one[0].display_name = server.clone();
+         crate::game::sunset_tab_modes::mark_players(&mut one, board, running);
+-        let [mut shown] = one;
+-        // Streamer Mode: the names it hides, in the tab-list name too.
+-        if running {
+-            let mut name = shown.display_name.clone().unwrap_or_else(|| crate::game::sunset_tab_modes::base_comp(&shown, board));
+-            if crate::game::sunset_streamer::protect_json(&mut name) {
+-                shown.display_name = Some(name);
+-            }
+-        }
++        let [shown] = one;
+         match shown.display_name {
+             Some(ours) if Some(&ours) != server.as_ref() => {
+                 p.display_name = Some(ours.clone());
+@@ -56,18 +49,12 @@
+     marked.retain(|uuid, _| r.tab_players.contains_key(uuid));
+ }
+
+-// Single player's tab list: the integrated server's players with the same marks and Streamer Mode names a server's get.
++// Single player's tab list: the integrated server's players with the same marks a server's get.
+ pub fn local(mut players: Vec<sunrise_client::tab_list::TabPlayer>) -> Vec<sunrise_client::tab_list::TabPlayer> {
+     let local = LOCAL_BOARD.lock().unwrap_or_else(|e| e.into_inner());
+     let Some(board) = local.as_ref() else {
+         return players;
+     };
+     crate::game::sunset_tab_modes::mark_players(&mut players, board, true);
+-    for p in players.iter_mut() {
+-        let mut name = p.display_name.clone().unwrap_or_else(|| crate::game::sunset_tab_modes::base_comp(p, board));
+-        if crate::game::sunset_streamer::protect_json(&mut name) {
+-            p.display_name = Some(name);
+-        }
+-    }
+     players
+ }
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -8,7 +8,6 @@
+ pub mod block_overlay;
+ pub mod bridge;
+ pub mod chat_log;
+-pub mod client_brand;
+ pub mod fog;
+ pub mod font;
+ pub mod font_data;
+--- a/src/mixins/debug_chat_signed_hook.rs
++++ b/src/mixins/debug_chat_signed_hook.rs
+@@ -1,9 +1,8 @@
+ // Debug Report's chat log (and plugins' on_chat): a player's message, which comes into the chat by its own path.
+-// Streamer Mode: then its names are replaced.
+ fn sunset_debug_chat_signed(value: sunrise_client::text::Text) -> sunrise_client::text::Text {
+     if !::sunset_core::lifecycle::RUNTIME.running() {
+         return value;
+     }
+     ::sunset_core::chat_log::added(&value.strip_legacy().plain(), sunrise_client::chat::ChatSource::Player as u8);
+-    crate::game::sunset_streamer::protect(&value).unwrap_or(value)
++    value
+ }
+--- a/src/mixins/packet_tap_hook.rs
++++ b/src/mixins/packet_tap_hook.rs
+@@ -1,21 +1,13 @@
+-// Before the game takes in what the server sent: the new events are taken in here first, through Sunset
+-// (crate::game::sunset_packets::poll: copies for Crystal Aura, Anchor Aura and the plugin API, what Anti trap drops, what
+-// Backtrack and Knockback Delay hold with their receive credit, GUI Move's held inventory updates and Client Spoofer's
+-// watch for the Login packets its join packets follow), and what is left joins the game's backlog in order. The game's
+-// own take a moment later finds only what arrived in between.
++// Process newly credited events once before appending them to the game's backlog.
+ fn sunset_packet_tap(game: &mut Game<'_>) {
+     let Some(r) = game.remote.as_mut() else {
+         return;
+     };
+     let mut fresh = std::collections::VecDeque::new();
+     r.receive_credited_backlog(&mut fresh);
+-    // The game stamps each event with the time it took it in (its backlog's BACKLOG_LIMIT counts from it). What is
+-    // new here was all taken in now; what Sunset held before and lets go now joins with that same time.
+-    let now = fresh.front().map_or_else(std::time::Instant::now, |(_, at)| *at);
+-    let mut items: std::collections::VecDeque<_> = fresh.into_iter().map(|(item, _)| item).collect();
+-    crate::game::sunset_packets::poll(&r.session, &mut items, 0);
+-    if r.backlog.is_empty() && !items.is_empty() {
+-        r.backlog_since = Some(now);
++    crate::game::sunset_packets::poll(&r.session, &mut fresh, 0);
++    if r.backlog.is_empty() && !fresh.is_empty() {
++        r.backlog_since = Some(std::time::Instant::now());
+     }
+-    r.backlog.extend(items.into_iter().map(|item| (item, now)));
++    r.backlog.extend(fresh);
+ }
+--- a/src/mixins/scoreboard_offset_hook.rs
++++ b/src/mixins/scoreboard_offset_hook.rs
+@@ -12,8 +12,6 @@
+ ) -> Vec<sunrise_client::hud_layout::GuiDraw> {
+     let mut draws = operation(w, h, board, objective, font, background, header);
+     if ::sunset_core::lifecycle::RUNTIME.running() {
+-        // Streamer Mode: the names it hides, replaced.
+-        draws = crate::game::sunset_streamer::protect_draws(draws, font, false);
+         crate::game::sunset_scoreboard_pos::apply(&mut draws);
+     }
+     draws
+--- a/src/mixins/screen_keys_hook.rs
++++ b/src/mixins/screen_keys_hook.rs
+@@ -1,7 +1,5 @@
+-// The keys the tick's move takes (after the PlayerInput the server hears was made from the real ones):
+-// GUI Move behind a screen takes the move keys held; a scale, a freeze or a stopped sprint from Sunset's movement.
+-// What it decided for the player itself is applied once the game synced the player (screen_move_hook.rs).
+-fn sunset_screen_keys(value: Keys) -> Keys {
++// Process the movement keys when the native input providers have finished.
++fn sunset_screen_keys(value: sunrise_client::sprint::Keys) -> sunrise_client::sprint::Keys {
+     if !::sunset_core::lifecycle::RUNTIME.running() {
+         return value;
+     }
+@@ -17,7 +15,7 @@
+         sprint: keys.sprint,
+         analog: keys.analog,
+     };
+-    let screen = ::sunset_core::motion::screen_keys(core).map(|k| Keys {
++    let screen = ::sunset_core::motion::screen_keys(core).map(|k| sunrise_client::sprint::Keys {
+         forward: k.forward,
+         backward: k.backward,
+         left: k.left,
+--- a/src/mixins/screen_move_hook.rs
++++ b/src/mixins/screen_move_hook.rs
+@@ -2,19 +2,21 @@
+ // No Slow's Grim and Skip modes, the slowdown of a knockback hit (Player.attack: the speed across cut to 0.6 for
+ // each, the sprint stopped), a stopped sprint, and Scaffold's movement correction (the move goes by the yaw the
+ // server is told; the view comes back after the move, screen_keys_after.rs).
+-fn sunset_screen_move(game: &mut Game<'_>) {
++fn sunset_screen_move(game: &mut Game<'_>) -> std::ops::ControlFlow<()> {
+     if !::sunset_core::lifecycle::RUNTIME.running() {
+-        return;
++        return std::ops::ControlFlow::Continue(());
+     }
+     let Some(pending) = ::sunset_core::motion::take_pending_move() else {
+-        return;
++        return std::ops::ControlFlow::Continue(());
+     };
++    // Taking the pending move first makes re-entry run only the original sync.
++    game.sync_player_body();
+     let hits = ::sunset_core::motion::take_attack_slow().min(5);
+     if game.screen == Screen::Dead || game.sleeping.is_some() || game.riding.is_some() {
+-        return;
++        return std::ops::ControlFlow::Break(());
+     }
+     let Some(player) = game.player.as_mut() else {
+-        return;
++        return std::ops::ControlFlow::Break(());
+     };
+     if (player.item_use_speed.is_some() || pending.block_scale.is_some()) && ::sunset_core::motion::no_slow_grim() {
+         ::sunset_core::motion::set_across(None);
+@@ -36,4 +38,5 @@
+         ::sunset_core::motion::set_restore_yaw(Some(player.yaw));
+         player.yaw = yaw;
+     }
++    std::ops::ControlFlow::Break(())
+ }
+--- a/src/mixins/sky_frame.rs
++++ b/src/mixins/sky_frame.rs
+@@ -1,12 +1,8 @@
+ // Before drawing: the time and weather asked for, as a module may have turned on or off in a tick; also on the title
+ // screen, where nothing is left of the last world. RF Click learns whether you type; .goto stops or reports; Offhand's
+-// Auto Totem clicks, between ticks as a screen's clicks are; plugins hear of joins and disconnects; Streamer Mode's
+-// names to hide (on the title screen too); the chat's suggestions for . commands.
++// Auto Totem clicks, between ticks as a screen's clicks are; plugins hear of joins and disconnects; the chat's suggestions for . commands.
+ fn sunset_sky_frame(game: &mut crate::game::Game<'_>) {
+     crate::game::sunset_packets::register();
+-    crate::game::sunset_streamer::register();
+-    crate::game::sunset_atmosphere_renderer::register();
+-    crate::game::sunset_render::register();
+     crate::game::sunset::finish_shutdown(game);
+     crate::game::sunset_baritone::maintain(game);
+     if !::sunset_core::lifecycle::RUNTIME.running() { return; }
+@@ -20,6 +16,5 @@
+     crate::game::sunset_combat_inventory::frame(game);
+     crate::game::sunset_api::frame(game);
+     if !crate::game::sunset::running() { return; }
+-    crate::game::sunset_streamer_mode::frame(game);
+     crate::game::sunset_chat_suggest::frame(game);
+ }
+--- a/src/mixins/tab_marks_local.rs
++++ b/src/mixins/tab_marks_local.rs
+@@ -1,4 +1,4 @@
+-// HUD's Tab game modes and Streamer Mode in single player: the integrated server's players as the tab list gets them.
++// HUD's Tab game modes in single player: the integrated server's players as the tab list gets them.
+ fn sunset_tab_marks_local(value: Vec<TabPlayer>) -> Vec<TabPlayer> {
+     if !::sunset_core::lifecycle::RUNTIME.running() {
+         return value;
+--- a/src/mixins/tick.rs
++++ b/src/mixins/tick.rs
+@@ -2,5 +2,4 @@
+ fn sunset_tick(game: &mut crate::game::Game<'_>) {
+     crate::game::sunset::post_tick(game);
+     crate::game::remote::sunset_tab_marks::apply(game, ::sunset_core::lifecycle::RUNTIME.running());
+-    crate::game::sunset_client_spoofer::pack_tick(game);
+ }
+--- a/src/mixins/vanish_connect.rs
++++ b/src/mixins/vanish_connect.rs
+@@ -1,4 +1,4 @@
+-// Anti Vanish keeps a watchlist per server, and Client Spoofer picks the brand for it: the address being joined.
++// Keep server-specific module state scoped to the connection being opened.
+ fn sunset_vanish_connect(game: &Game<'_>, address: &str) {
+     if !::sunset_core::lifecycle::RUNTIME.running() { return; }
+
+@@ -8,5 +8,4 @@
+     crate::game::sunset_meshcache_warm::reset();
+     crate::game::sunset_server_scan::connecting(address);
+     crate::game::sunset_sky::forget();
+-    crate::game::sunset_client_spoofer::connecting(address);
+ }

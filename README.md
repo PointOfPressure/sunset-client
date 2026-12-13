@@ -469,6 +469,9 @@ plugins you wrote, read or trust. What plugins must do on Panic: [docs/hard-pani
 
 ## Building from source
 
+Horizon remains the default. The [experimental Sunrise port](client/docs/sunrise.md) builds a separate
+native source package for Sunrise 26.3 nightly `9425651` from the same Sunset sources.
+
 The repository is a cargo workspace:
 - `client/`: Sunset (the mod in `client/mixins/`, the Baritone engine, `tools/`, `horizon-native.json` and the
   Horizon patch series). The plugin API is `client/mixins/sunset/api.rs`.
