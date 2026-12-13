@@ -98,3 +98,54 @@ def encode(mod):
     if tomllib.loads(text) != mod:
         raise ValueError("manifest did not survive TOML round trip")
     return text
+
+
+def check_sdk(sdk, pin, native):
+    meta = json.loads(read(sdk / "sdk.json"))
+    if (meta["build"]["commit"] != pin["sunrise"] or meta["build"]["game"] != pin["game"]
+            or meta["mixins"]["rev"] != pin["mixins"] or meta["mixins"]["patch"] != pin["mixins_patch_sha256"]):
+        raise ValueError("wrong Sunrise SDK, game or patched mixins tool")
+    index = json.loads(read(sdk / "build-data/functions.json"))
+    if index["build"]["commit"] != pin["sunrise"]:
+        raise ValueError("function index belongs to another Sunrise build")
+    missing = [row["id"] for row in native["mixin"]
+               if re.sub(r"<[^>]+>", "", row["target"]) not in index["functions"]]
+    if missing:
+        raise ValueError(f"unresolved Sunrise mixins: {missing}")
+
+
+def check_checkout(tree, pin, native):
+    rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree, text=True).strip()
+    patch = tree / "tools/mixins/narrow-reference-rule.patch"
+    if rev != pin["sunrise"] or hashlib.sha256(patch.read_bytes()).hexdigest() != pin["mixins_patch_sha256"]:
+        raise ValueError("wrong Sunrise source revision or mixins patch")
+    for file in {row["file"] for row in native["module"]}:
+        if not (tree / file).is_file():
+            raise ValueError(f"missing Sunrise module target: {file}")
+
+
+def check_plan(path, mod, folder):
+    """Match the transformer's function replacement plan to the generated helpers."""
+    plan = json.loads(read(path))
+    native = mod["native"]
+    revision = hashlib.sha256(native["sunrise"].encode()).hexdigest()
+    if plan["inputs"].get(".horizon-revision") != revision:
+        raise ValueError("plan belongs to another Sunrise revision")
+    expected = {row["id"]: row for row in native["mixin"]}
+    # The SDK rewrites the targets to generated traits in sunrise_patched.
+    # The mod ID, injection ID, helper and call contract survive that rewrite.
+    for entry in plan["injections"]:
+        if entry["mod_id"] != mod["id"]:
+            continue
+        name = entry["injection_id"]
+        row = expected.pop(name, None)
+        if row is None:
+            raise ValueError(f"unexpected or duplicate planned injection: {name}")
+        if (entry["mod_version"] != mod["version"] or entry["kind"] != row["kind"]
+                or entry["bindings"] != row.get("bindings", [])
+                or entry["cancellable"] != row.get("cancellable", False)
+                or entry["argument"] != row.get("argument")
+                or entry["helper_source"].replace("\r\n", "\n") != read(folder / row["helper"])):
+            raise ValueError(f"stale planned injection: {name}")
+    if expected:
+        raise ValueError(f"missing planned injections: {sorted(expected)}")
