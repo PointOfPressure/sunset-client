@@ -157,3 +157,101 @@
          Some((effective, predicted))
      }
  }
+--- a/src/game/extras.rs
++++ b/src/game/extras.rs
+@@ -127,7 +127,7 @@
+     if fill(|f| f.next.is_some_and(|due| now < due) || (f.last == Some(slot) && roll < 0.8)) {
+         return;
+     }
+-    game.tweak_click(slot, 0, Input::QuickMove);
++    click(game, slot, 0, Input::QuickMove);
+     let cps = (m.n("Fill CPS") - 1.0 + roll * 2.0).clamp(1.0, 20.0);
+     fill(|f| {
+         f.last = Some(slot);
+@@ -203,9 +203,10 @@
+     let views: Vec<Option<ItemStack>> = slots.iter().map(|&s| game.slot_view(s)).collect();
+     let totals = |item: &str| views.iter().flatten().filter(|s| &*s.item == item).map(|s| s.count as usize).sum::<usize>();
+     let registry = &game.res.items().registry_order;
++    let order = game.stock_sort_order();
+     let rank = |s: &ItemStack| -> sunrise_client::inv_sort::Rank {
+         let name = s.custom_name().unwrap_or_else(|| game.pack.names.display_item(&s.item));
+-        let creative = game.creative_screen.order_of(s).unwrap_or(LAST);
++        let creative = sunrise_client::creative::Creative::order_of(&order, s).unwrap_or(LAST);
+         if alt {
+             (registry.iter().position(|r| *r == s.item).unwrap_or(LAST), name)
+         } else if ctrl {
+@@ -298,6 +299,16 @@
+         now
+     });
+     for (slot, quick) in now {
+-        game.tweak_click(slot, 0, if quick { Input::QuickMove } else { Input::Pickup });
+-    }
+-}
++        click(game, slot, 0, if quick { Input::QuickMove } else { Input::Pickup });
++    }
++}
++
++fn click(game: &mut Game<'_>, slot: usize, button: i32, input: Input) {
++    if game.remote.is_some() {
++        game.remote_menu_ops(&[(Some(slot), button, input)]);
++    } else if game.click_open_inventory(Some(slot), button, input)
++        && let Some(container) = game.container
++    {
++        game.container_changed(container);
++    }
++}
+--- a/src/game/player.rs
++++ b/src/game/player.rs
+@@ -1414,15 +1414,15 @@
+         block: info.as_ref().and_then(|i| i.block).is_some_and(|b| game.res.facts().get(b).full_collision),
+         food: info.as_ref().and_then(|i| i.food).map_or(0.0, |(nutrition, saturation)| nutrition as f32 + saturation),
+         max_stack: info.as_ref().map_or(64, |i| i.max_stack),
+-        meta: component_fingerprint(stack),
++        meta: component_fingerprint(stack, game.res.items()),
+     }
+ }
+
+ // Network Wire bookkeeping includes the original stack count; bundle selection is runtime-only. Neither belongs
+ // in component equality. Use Horizon's saved component representation, with canonical compound ordering.
+-fn component_fingerprint(stack: &sunrise_client::items::ItemStack) -> u64 {
++fn component_fingerprint(stack: &sunrise_client::items::ItemStack, items: &sunrise_client::items::Items) -> u64 {
+     use std::hash::{Hash, Hasher};
+-    sunrise_client::item_data::encode_components(stack).map_or(0, |tag| {
++    sunrise_client::item_data::encode_components(stack, items).map_or(0, |tag| {
+         let mut h = std::collections::hash_map::DefaultHasher::new();
+         sunrise_client::item_data::canon_tag(&tag).hash(&mut h);
+         h.finish() | 1
+@@ -1437,6 +1437,7 @@
+
+     #[test]
+     fn network_bookkeeping_does_not_split_compatible_stacks() {
++        let items = sunrise_client::items::Items::default();
+         let mut a = ItemStack::new("minecraft:stone", 10);
+         let original_a = a.clone();
+         a.data_mut().wire = Wire::new(original_a, Arc::from([1u8]));
+@@ -1444,12 +1445,12 @@
+         let original_b = b.clone();
+         b.data_mut().wire = Wire::new(original_b, Arc::from([2u8]));
+         assert!(a.same_item_same_components(&b));
+-        assert_eq!(component_fingerprint(&a), component_fingerprint(&b));
++        assert_eq!(component_fingerprint(&a, &items), component_fingerprint(&b, &items));
+         b.enchant("minecraft:sharpness", 2);
+-        assert_ne!(component_fingerprint(&a), component_fingerprint(&b));
+-        let before = component_fingerprint(&b);
++        assert_ne!(component_fingerprint(&a, &items), component_fingerprint(&b, &items));
++        let before = component_fingerprint(&b, &items);
+         b.enchant("minecraft:sharpness", 3);
+-        assert_ne!(before, component_fingerprint(&b), "changes inside existing extra data invalidate plans too");
++        assert_ne!(before, component_fingerprint(&b, &items), "changes inside existing extra data invalidate plans too");
+     }
+ }
+
+@@ -1675,7 +1676,7 @@
+         match stack {
+             Some(s) => {
+                 (&*s.item, s.count, s.damage).hash(&mut h);
+-                component_fingerprint(s).hash(&mut h);
++                component_fingerprint(s, game.res.items()).hash(&mut h);
+             }
+             None => 0u8.hash(&mut h),
+         }
