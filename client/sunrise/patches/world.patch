@@ -1,0 +1,159 @@
+--- a/src/game/baritone.rs
++++ b/src/game/baritone.rs
+@@ -12,7 +12,7 @@
+
+ pub(super) fn defaults() -> Module {
+     Module::new(NAME, Category::World, "Built-in Baritone navigation, building, farming and mining. Start with #help or .b help.")
+-        .pick("Source", &["Visible ores", "Ore Sim"]).text("Ores", "diamond")
++        .text("Ores", "diamond")
+         .num("Min Y", -64.0, -4096.0, 4095.0, 1.0).num("Max Y", 319.0, -4096.0, 4095.0, 1.0)
+         .num("Radius", 128.0, 8.0, 256.0, 1.0).num("Max targets", 64.0, 1.0, 4096.0, 1.0)
+         .bool("Allow break", true).bool("Allow place", false).bool("Sprint", true)
+@@ -123,7 +123,7 @@
+ pub(super) fn stop(game: &mut Game<'_>, reason: StopReason) {
+     if !game.sunset_window() { return; }
+     if let Some(full) = api::baritone_service().and_then(|s| s.full) { (full.stop)(game); }
+-    let world = (reason == StopReason::SourceChanged).then(|| super::sunset_seedcracker::world_id(game));
++    let world = (reason == StopReason::SourceChanged).then(|| super::sunset_ore_sim::world_id(game));
+     let (lease, stale_world) = state(|c| {
+         c.generation = c.generation.wrapping_add(1).max(1);
+         let stale = world.is_some_and(|world| c.job.as_ref().is_some_and(|j| j.world != world || j.dimension != game.dim.id()));
+@@ -173,7 +173,7 @@
+         else if game.screen == Screen::Dead || game.player.as_ref().is_some_and(|p| p.health.health() <= 0.0) { Some(StopReason::Death) }
+         else if game.spectator() || game.riding.is_some() || game.player.as_ref().is_some_and(|p| p.flying || p.fall_flying) { Some(StopReason::Conflict) }
+         else if game.dim.id() != dim { Some(StopReason::Dimension) }
+-        else if super::sunset_seedcracker::world_id(game) != world { Some(StopReason::SourceChanged) }
++        else if super::sunset_ore_sim::world_id(game) != world { Some(StopReason::SourceChanged) }
+         else if module.as_ref().is_none_or(|m| !m.on) { Some(StopReason::Disabled) }
+         else if changed { Some(StopReason::SourceChanged) }
+         else if !available { Some(StopReason::EngineError) }
+@@ -185,7 +185,7 @@
+         else {
+             let held = super::sunset::native_held_input(game);
+             (owner::MOVE_KEYS.iter().any(|k| held.0.contains(k)) || !held.1.is_empty() || actions::slot_changed(game)
+-                || (game.yaw, game.pitch) != view || game.selected != selected || !game.hotbar_presses.entries().is_empty())
++                || (game.yaw, game.pitch) != view || game.selected != selected || game.hotbar_presses.iter().any(|q| q.count() > 0))
+                 .then_some(StopReason::InputOverride)
+         };
+     if let Some(reason) = reason { stop(game, reason); }
+@@ -242,7 +242,6 @@
+     owner::can_acquire(game)?;
+     let module = mods.iter().find(|m| m.name == NAME).cloned().ok_or("Baritone settings are missing.")?;
+     let command = match command {
+-        Command::Mine if module.p("Source") == "Ore Sim" => Command::Predicted(None),
+         Command::Mine => Command::Visible(module.t("Ores").to_owned()),
+         command => command,
+     };
+@@ -266,10 +265,7 @@
+             }
+             (Source::Visible(blocks), 0x03ff)
+         }
+-        Command::Predicted(override_kinds) => {
+-            if !super::sunset::with(|s| s.is_on("Ore Sim")) { return Err("Turn Ore Sim on first. Baritone does not change its seed or database settings.".into()); }
+-            (Source::Predicted, targets::parse_kinds(override_kinds.as_deref().unwrap_or(module.t("Ores")))?)
+-        }
++        Command::Predicted(_) => return Err("Ore Sim requires the Horizon world generation hook.".into()),
+         _ => return Err("No Baritone job was specified.".into()),
+     };
+     let query = if matches!(source, Source::Goto(_)) {
+@@ -283,7 +279,7 @@
+     // Finish a number-key selection issued before this valid start, before the first tool observation.
+     // Subsequent queued selections are manual overrides and cancel in maintain().
+     game.select_queued_hotbar();
+-    let world = super::sunset_seedcracker::world_id(game);
++    let world = super::sunset_ore_sim::world_id(game);
+     stop(game, StopReason::User);
+     let lease = owner::acquire(game, owner::Owner::Baritone)?;
+     let generation = state(|c| { c.generation = c.generation.wrapping_add(1).max(1); c.generation });
+@@ -578,7 +574,7 @@
+             if let Some(text) = api::baritone_service().and_then(|s| s.full).and_then(|f| (f.status)()) { return Ok(text); }
+             Ok(status())
+         }
+-        Command::Help => Ok(".b / .baritone status | goto <x> <y> <z> | mine [block[,block...]] | mine oresim [ore[,ore...]] | stop | off | targets [1..64] | help. Bare mine uses the Source/Ores settings. The complete original runtime is available through #help, including build, farm, follow, explore, elytra, selections, waypoints and settings; its other commands also accept .b. Ore Sim must already be on. Source notices and engine replacement: docs/baritone.md.".into()),
++        Command::Help => Ok(".b / .baritone status | goto <x> <y> <z> | mine [block[,block...]] | stop | off | targets [1..64] | help. Bare mine uses the Ores setting. The complete original runtime is available through #help, including build, farm, follow, explore, elytra, selections, waypoints and settings; its other commands also accept .b. Source notices and engine replacement: docs/baritone.md.".into()),
+         Command::Stop => { stop(game, StopReason::User); Ok("Baritone stopped; controls released.".into()) }
+         Command::Off => {
+             stop(game, StopReason::Disabled);
+--- a/src/game/baritone_draw.rs
++++ b/src/game/baritone_draw.rs
+@@ -12,7 +12,7 @@
+     if !game.sunset_window() || !game.native_playing() || game.ui.hide_gui || gui_open() || game.player.is_none() { return; }
+     let Some(snapshot) = super::sunset_baritone::draw_snapshot() else { return };
+     let dimension = game.dim.id();
+-    if snapshot.job == 0 || snapshot.world != super::sunset_seedcracker::world_id(game) || snapshot.dimension != dimension { return; }
++    if snapshot.job == 0 || snapshot.world != super::sunset_ore_sim::world_id(game) || snapshot.dimension != dimension { return; }
+     let look = Look::of(module);
+     let width = line_width * bounded(module.n("Line width"), 0.5, 4.0, 1.0) as f32;
+     let mut left = bounded(module.n("Render cap"), 0.0, 2048.0, 256.0) as usize;
+--- a/src/game/command_complete.rs
++++ b/src/game/command_complete.rs
+@@ -155,10 +155,9 @@
+     Command { name: "mine", aliases: &[], usage: "<block> [count]|stop", about: "walk to the nearest uncovered blocks of a kind and break them", args: mine },
+     Command { name: "excavate", aliases: &[], usage: "<x1> <y1> <z1> <x2> <y2> <z2>|stop", about: "dig out every block in a box, from the top down", args: excavate },
+     Command { name: "highway", aliases: &[], usage: "<width> [height] [length] [rails] [nofloor]|stop", about: "dig a straight tunnel the way you face and floor it", args: highway },
+-    Command { name: "baritone", aliases: &["b"], usage: "status|goto|mine|stop|off|targets|help", about: "Full Baritone and bounded visible/Ore Sim mining", args: baritone },
++    Command { name: "baritone", aliases: &["b"], usage: "status|goto|mine|stop|off|targets|help", about: "Baritone and visible-block mining", args: baritone },
+     Command { name: "vclip", aliases: &[], usage: "<blocks>", about: "move up or down", args: blocks },
+     Command { name: "hclip", aliases: &[], usage: "<blocks>", about: "move forward", args: blocks },
+-    Command { name: "seed", aliases: &[], usage: "[status|auto|clear|restart|<seed>]", about: "Ore Sim's seed, automatic discovery and progress", args: seed },
+     Command { name: "scan", aliases: &[], usage: "[plugins|details|channels|commands|status|run] [page]", about: "show what Server Scan found", args: scan },
+     Command { name: "relog", aliases: &[], usage: "[delay seconds]", about: "leave and rejoin this multiplayer server once", args: relog },
+     Command { name: "debug", aliases: &[], usage: "[chat lines]", about: "copy a debug report to the clipboard and its Save folder", args: debug },
+@@ -634,7 +633,7 @@
+     const SUBS: &[(&str, &str)] = &[
+         ("status", "what Baritone is doing"),
+         ("goto", "walk to a block"),
+-        ("mine", "mine blocks you can see, or Ore Sim's ores"),
++        ("mine", "mine blocks you can see"),
+         ("stop", "stop and let go of the controls"),
+         ("off", "turn Baritone off"),
+         ("targets", "the mining targets it knows"),
+@@ -645,12 +644,7 @@
+     };
+     match (sub.to_ascii_lowercase().as_str(), rest) {
+         ("goto", coords) => coordinate_step(src, coords),
+-        ("mine", []) => Step::Free {
+-            list: words(&[("oresim", "the ores Ore Sim predicts")]),
+-            usage: "[block[,block...]] | oresim [ore[,ore...]]".into(),
+-            back: 0,
+-        },
+-        ("mine", [w]) if w.eq_ignore_ascii_case("oresim") => free("[ore[,ore...]]"),
++        ("mine", []) => free("[block[,block...]]"),
+         ("targets", []) => free("[1..64]"),
+         ("status" | "stop" | "off" | "help" | "mine" | "targets", _) => Step::Done,
+         (other, _) => Step::Bad(format!("Baritone: no command {other}")),
+@@ -662,23 +656,6 @@
+         [] => free("<blocks>"),
+         [b] if b.parse::<f64>().is_err() => Step::Bad(format!("{b} is not a number of blocks")),
+         _ => Step::Done,
+-    }
+-}
+-
+-fn seed(_: &dyn Source, before: &[&str], _: &str) -> Step {
+-    if !before.is_empty() {
+-        // A seed's text may have spaces.
+-        return Step::Free { list: Vec::new(), usage: "<seed>".into(), back: before.len() };
+-    }
+-    Step::Free {
+-        list: words(&[
+-            ("status", "the seed and the search's progress"),
+-            ("auto", "find the seed by itself"),
+-            ("clear", "forget the seed"),
+-            ("restart", "search again"),
+-        ]),
+-        usage: "[status|auto|clear|restart|<seed>]".into(),
+-        back: 0,
+     }
+ }
+
+--- a/src/game/baritone_remote.rs
++++ b/src/game/baritone_remote.rs
+@@ -75,7 +75,7 @@
+         if !self.world.loaded(pos[0], pos[2]) { return None; }
+         let effective = self.world.block(pos[0], pos[1], pos[2]).0;
+         let predicted = self.remote.as_ref().and_then(|r| r.predictions.get(&pos))
+-            .map(|p| (p.sequence, p.state as u32));
++            .map(|p| (p.sequence, p.state.0 as u32));
+         Some((effective, predicted))
+     }
+ }
