@@ -73,3 +73,67 @@
      STATE.with(|cell| {
          let mut slot = cell.borrow_mut();
          if let Some(state) = slot.as_mut() {
+--- a/src/game/render.rs
++++ b/src/game/render.rs
+@@ -38,9 +38,7 @@
+             .pick("List", &["Simple", "Advanced"])
+             .text("Blocks", ORES)
+             .bool("Show water", false)
+-            .bool("Show lava", false)
+-            .bool("Show placed blocks", false)
+-            .num("Placed blocks kept", 2000.0, 100.0, 10000.0, 100.0),
++            .bool("Show lava", false),
+         Module::new("Clear Water", Render, "See-through water.")
+             .num("Opacity", 30.0, 0.0, 100.0, 5.0)
+             .num("Lighter tint", 50.0, 0.0, 100.0, 5.0)
+@@ -673,11 +671,11 @@
+     // clear it with the option off).
+     if flag("Hide fog") || super::sunset_atmosphere::custom_fog() {
+         if rs(|r| r.fog_before.is_none()) {
+-            rs(|r| r.fog_before = Some(game.settings.horizon.fog));
+-        }
+-        game.settings.horizon.fog = false;
++            rs(|r| r.fog_before = Some(game.settings.sunrise.fog));
++        }
++        game.settings.sunrise.fog = false;
+     } else if let Some(before) = rs(|r| r.fog_before.take()) {
+-        game.settings.horizon.fog = before;
++        game.settings.sunrise.fog = before;
+     }
+     // Particles: all of them, or the listed types, never made.
+     let listed = m.as_ref().map_or("", |m| m.t("Particles"));
+@@ -850,7 +848,7 @@
+     if changed || ((key.1 > 0 || after_reload) && game.ticks % 20 == 0) {
+         game.refresh_biome_colors();
+     }
+-    // The opacity is in the sprites' pixels (the fork's filter_sprites, sunset_core::water::fade_sprite), so a change
++    // The opacity is in the sprites' pixels (the sprite layout hook), so a change
+     // reloads the resources: at once when the water is whole again, a second after the slider last moved otherwise.
+     if level_was != key.0 {
+         let wait = if key.0 as usize >= w::STEPS { 0 } else { 20 };
+@@ -865,15 +863,6 @@
+
+ static WATER_RELOAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ static WATER_RELOAD_DUE: AtomicBool = AtomicBool::new(false);
+-
+-// The fork's hooks this module answers, installed once (called every frame).
+-pub fn register() {
+-    static ONCE: std::sync::Once = std::sync::Once::new();
+-    ONCE.call_once(|| {
+-        sunrise_client::sprites::filter_sprites(::sunset_core::water::fade_sprite);
+-        sunrise_client::mesher::show_hidden_at(::sunset_core::xray::placed_in);
+-    });
+-}
+
+ // Show placed blocks: where your own placing put a block, oldest first, for the world or server they are in (kept
+ // in the mod's data folder), and the places a block was just placed on, with what was there and until which tick
+--- a/src/game/hand_view.rs
++++ b/src/game/hand_view.rs
+@@ -518,3 +518,7 @@
+         assert_eq!(index_of(SWINGS, "nonsense"), 0);
+     }
+ }
++
++thread_local! {
++    pub static EQUIP_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
