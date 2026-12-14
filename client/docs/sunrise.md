@@ -44,26 +44,43 @@ Native code runs with your account's permissions. Review the source before grant
    sunrise-launcher switch nightly-2026-11-20-9425651 --profile Sunset-Sunrise
    ```
 
-2. If you made the archive, extract it to a **new** folder. Skip extraction if you generated the
-   source directory directly.
+2. Install the archive in the profile and turn it on. Play builds only the native mods in the profile's
+   `sunrise-native-mods` folder that its `sunrise-mods.txt` turns on. `native-build` on a folder
+   outside the profile doesn't change what Play starts. `sunrise-launcher instance list` shows the
+   profile's folder. On Windows it's `%APPDATA%\sunrise\game\instances\sunset-sunrise` by default.
 
    ```sh
-   python -m zipfile -e dist/sunset-sunrise.smod dist/sunrise/sunset
+   PROFILE_DIR="path shown by instance list"
+   mkdir -p "$PROFILE_DIR/sunrise-native-mods"
+   cp dist/sunset-sunrise.smod "$PROFILE_DIR/sunrise-native-mods/sunset.smod"
+   echo 'mod.sunset:true' >> "$PROFILE_DIR/sunrise-mods.txt"
    ```
 
-3. Build the folder containing `sunrise-mod.toml` and select the profile. The launcher downloads the
-   matching SDK. Skip `rust install` if the portable toolchain is already installed.
+   ```powershell
+   $ProfileDir = "$env:APPDATA\sunrise\game\instances\sunset-sunrise"
+   New-Item -ItemType Directory -Force "$ProfileDir\sunrise-native-mods" | Out-Null
+   Copy-Item dist\sunset-sunrise.smod "$ProfileDir\sunrise-native-mods\sunset.smod"
+   Add-Content -Encoding ascii "$ProfileDir\sunrise-mods.txt" "mod.sunset:true"
+   ```
+
+   `sunrise-launcher mods enable` refuses archives the mod browser didn't install, so add the line
+   by hand. Add it once, and keep the archive's name `sunset.smod`.
+
+3. Select the profile and play it. The first Play downloads the matching SDK and compiles Sunset
+   against the profile's game build, which takes several minutes. Skip `rust install` if the
+   portable toolchain is already installed.
 
    ```sh
    sunrise-launcher rust install
-   sunrise-launcher native-build dist/sunrise/sunset --instance Sunset-Sunrise --version nightly-2026-11-20-9425651 --trust-native-code
-   sunrise-launcher instance show Sunset-Sunrise
    sunrise-launcher instance select Sunset-Sunrise
+   sunrise-launcher play --instance Sunset-Sunrise --trust-native-code
    ```
 
-4. Confirm that `instance show --json` has a `pinned` build starting with `native-9425651-`.
-   Launch that profile. Check **Options → Mods → Sunset** and type `.settings crosshair` in a local
-   world. Use `.menu` to open ClickGUI. `.panic` stops Sunset until restart and leaves its Mods entry visible.
+4. Check **Options → Mods → Sunset** and type `.settings crosshair` in a local world. Use `.menu` to
+   open ClickGUI. `.panic` stops Sunset until restart and leaves its Mods entry visible. After that
+   first Play, `instance show --json` has a `pinned` build starting with `native-9425651-`.
+
+To update, replace `sunset.smod` with a new archive. The next Play compiles it again.
 
 ## Compatibility
 
