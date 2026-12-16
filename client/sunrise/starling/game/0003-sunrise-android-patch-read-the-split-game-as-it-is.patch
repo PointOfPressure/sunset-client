@@ -1,0 +1,113 @@
+From 8f1893d5373c0b2edb407b045673cff5fd0d1096 Mon Sep 17 00:00:00 2001
+From: PointOfPressure <191872611+PointOfPressure@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 17:20:22 +0000
+Subject: [PATCH] sunrise-android-patch: read the split game as it is
+
+The phone's patch tool passes an SDK identity with no runtime role, so
+the generator took the legacy layout: every support module
+([[native.module]]) went to the entry crate, sunrise_client, whose
+mirror has no modules ("no module sunrise_client"), and every row of
+such a mod was refused. Its cfg plan also gave the client gameplay crate
+only the entry crate's features, so a copy in a module gated on its
+client feature was "no module ...". Keep the layout the source records,
+and plan that crate with the client feature the client build turns on.
+---
+ crates/sunrise-mod-api-gen/src/patch.rs  | 29 ++++++++++++++++--------
+ crates/sunrise-native-build/src/patch.rs | 13 ++++++++++-
+ 2 files changed, 32 insertions(+), 10 deletions(-)
+
+diff --git a/crates/sunrise-mod-api-gen/src/patch.rs b/crates/sunrise-mod-api-gen/src/patch.rs
+index ef85e74353..5f58bb433b 100644
+--- a/crates/sunrise-mod-api-gen/src/patch.rs
++++ b/crates/sunrise-mod-api-gen/src/patch.rs
+@@ -1042,6 +1042,11 @@ pub(crate) fn replaceable_with_binding(
+     Ok(trait_binding)
+ }
+ 
++/// The layout of a main SDK's source at `root`: the one it records, else the legacy layout.
++fn main_sdk_layout(root: &Path) -> SourceLayout {
++    SourceLayout::read(root).unwrap_or(crate::source::LEGACY_LAYOUT)
++}
++
+ /// An item's own definition, before filtering for re-export.
+ fn definition(item: &Item) -> Option<(&syn::Ident, &[syn::Attribute])> {
+     let (ident, attrs) = match item {
+@@ -1132,7 +1137,9 @@ pub fn generate(
+     generate_with_layout(root, layout, krate, targets, extras, index)
+ }
+ 
+-/// Copy patches from a main-layout archive selected by its verified SDK identity.
++/// Copy patches from a main-layout archive selected by its verified SDK identity. A source that
++/// records its own layout keeps it: the Android store's patch tool passes no runtime role for a
++/// split game, whose support modules belong to their gameplay crate, not the entry crate.
+ pub fn generate_for_main_sdk(
+     root: &Path,
+     krate: &str,
+@@ -1140,14 +1147,7 @@ pub fn generate_for_main_sdk(
+     extras: &Extras,
+     index: &crate::functions::FunctionIndex,
+ ) -> Result<PatchCrate, Vec<Refusal>> {
+-    generate_with_layout(
+-        root,
+-        crate::source::LEGACY_LAYOUT,
+-        krate,
+-        targets,
+-        extras,
+-        index,
+-    )
++    generate_with_layout(root, main_sdk_layout(root), krate, targets, extras, index)
+ }
+ 
+ pub(crate) fn generate_with_layout(
+@@ -3603,6 +3603,17 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_main_sdk_source_keeps_the_layout_it_records() {
++        let directory = tempfile::tempdir().unwrap();
++        let root = directory.path();
++        assert_eq!(main_sdk_layout(root), crate::source::LEGACY_LAYOUT);
++        let marker = root.join(crate::source::MARKER);
++        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
++        std::fs::write(&marker, "split\n").unwrap();
++        assert_eq!(main_sdk_layout(root), crate::GAMEPLAY_LAYOUT);
++    }
++
+     #[test]
+     #[ignore = "daily"]
+     fn a_filled_loops_entry_runs_the_loop_with_the_mods_slots_in_order() {
+diff --git a/crates/sunrise-native-build/src/patch.rs b/crates/sunrise-native-build/src/patch.rs
+index 5abb4f25c9..02dd733b9a 100644
+--- a/crates/sunrise-native-build/src/patch.rs
++++ b/crates/sunrise-native-build/src/patch.rs
+@@ -520,7 +520,15 @@ pub fn prepare_with<'a>(
+             index
+                 .crates
+                 .keys()
+-                .map(|krate| (krate.clone(), atoms.clone()))
++                .map(|krate| {
++                    let mut atoms = atoms.clone();
++                    // A split game's client build turns on its client gameplay crate's own
++                    // `client` feature (sunrise-client's `client`), whose modules a copy may be in.
++                    if krate == CLIENT_GAMEPLAY {
++                        atoms.push("feature=\"client\"".into());
++                    }
++                    (krate.clone(), atoms)
++                })
+                 .collect()
+         }
+         None => BTreeMap::new(),
+@@ -762,6 +770,9 @@ fn game_cfg(cmd: &mut std::process::Command, features: &[String]) {
+ /// The pinned compiler's `--print cfg` for the SDK's target under the game's features. Starling:
+ /// `target` in place of the toolchain's, for the Android store's builds planned on a computer for
+ /// the phone (`prepare_with`).
++/// The split game's client gameplay crate, as the function index names it.
++const CLIENT_GAMEPLAY: &str = "sunrise_client_gameplay";
++
+ fn printed_cfg(
+     rust: &dyn Toolchain,
+     features: &[String],
+-- 
+2.43.0
+

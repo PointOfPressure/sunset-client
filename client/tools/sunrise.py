@@ -32,14 +32,17 @@ def rename(text):
     return text.replace("crates/horizon-", "crates/sunrise-")
 
 
-def rust(text):
+def rust(text, rewrites=()):
     """Crate names and the nightly's explicit side and collision provider."""
     text = rename(text).replace("horizon-lan", "sunrise-lan").replace("horizon-local", "sunrise-local")
     text = text.replace("horizon-mods/", "sunrise-mods/").replace(".horizon-mod-data/", ".sunrise-mod-data/")
     text = text.replace("game.player_entity_collisions()",
                         "game.entity_collisions(crate::game::collision_source::Mover::Player)")
-    return text.replace("sunrise_client::motion::MotionWorld {\n",
+    text = text.replace("sunrise_client::motion::MotionWorld {\n",
                         "sunrise_client::motion::MotionWorld {\n            side: &game_side!(game),\n")
+    for pattern, replacement in rewrites:
+        text = re.sub(pattern, replacement, text)
+    return text
 
 
 def unique(rows, kind):
@@ -47,6 +50,47 @@ def unique(rows, kind):
     if len(ids) != len(rows):
         raise ValueError(f"duplicate {kind} id")
     return ids
+
+
+def load_pin(target):
+    """The nightly pin, or for Starling the nightly pin with starling/pin.toml layered over it: its
+    targets, replacements and skips win over the nightly rules for the same rows."""
+    pin = tomllib.loads(read(PORT / "pin.toml"))
+    pin.update(rewrites=[], helper_rewrites=[], module_files={}, patches=["world", "session", "render", "runtime"])
+    if target == "nightly":
+        return pin
+    over = tomllib.loads(read(PORT / "starling" / "pin.toml"))
+    pin["sunrise"] = over["starling"]
+    # Rows Starling skips leave their nightly helper overrides unused.
+    pin["skipped_helpers_ok"] = True
+    overridden = set(over.get("replace", {})) | set(over.get("skip_mixins", []))
+    extra_ids = {row["id"] for row in pin["extra"]}
+    for table in ("targets", "replace"):
+        pin[table] = {k: v for k, v in pin[table].items() if k not in overridden}
+    pin["extra"] = [row for row in pin["extra"] if row["id"] not in overridden]
+    extras = {row["id"]: row for row in pin["extra"]}
+    for name, target in over.get("targets", {}).items():
+        if name in overridden:
+            continue
+        if name in pin["replace"]:
+            pin["replace"][name] = {**pin["replace"][name], "target": target}
+        elif name in extras:
+            extras[name]["target"] = target
+        else:
+            pin["targets"][name] = target
+    pin["replace"].update(over.get("replace", {}))
+    pin["skip_mixins"] = [m for m in pin["skip_mixins"] if m not in overridden]
+    pin["skip_mixins"] += [m for m in over.get("skip_mixins", []) if m not in extra_ids]
+    pin["skip_modules"] = sorted(set(pin["skip_modules"]) | set(over.get("skip_modules", [])))
+    pin["skip_sources"] = sorted(set(pin["skip_sources"]) | set(over.get("skip_sources", [])))
+    pin["extra"] += over.get("extra", [])
+    # Helpers and bindings are inlined into the game's copy of the target, where only the
+    # target module's names are in scope.
+    pin["rewrites"] = over.get("rewrites", [])
+    pin["helper_rewrites"] = pin["rewrites"] + over.get("helper_rewrites", [])
+    pin["module_files"] = over.get("module_files", {})
+    pin["patches"] += [f"starling/{name}" for name in over.get("patches", [])]
+    return pin
 
 
 def manifest(text, pin):
@@ -57,6 +101,12 @@ def manifest(text, pin):
         raise ValueError("game or mixins pin changed, review the Sunrise port")
     del native["horizon"]
     native["sunrise"] = pin["sunrise"]
+    files = pin.get("module_files", {})
+    for row in native["module"]:
+        row["file"] = files.get(row["file"], row["file"])
+        for old, new in files.get("prefix", {}).items():
+            if row["file"].startswith(old):
+                row["file"] = new + row["file"][len(old):]
 
     modules = unique(native["module"], "module")
     hooks = unique(native["mixin"], "mixin")
@@ -78,6 +128,9 @@ def manifest(text, pin):
             row["target"] = pin["targets"][name]
         if name in pin["replace"]:
             row = {"id": name, "helper": row["helper"], **pin["replace"][name]}
+        for binding in row.get("bindings", []):
+            for pattern, replacement in pin.get("helper_rewrites", []):
+                binding["ty"] = re.sub(pattern, replacement, binding["ty"])
         result.append(row)
     native["mixin"] = result + pin["extra"]
     unique(native["mixin"], "mixin")
@@ -174,8 +227,9 @@ def stage(out, mod, pin):
         raise ValueError("inconsistent Sunrise source exclusions")
     selected |= core - skipped
     overrides = {f.relative_to(PORT).as_posix() for f in (PORT / "src").rglob("*.rs")}
-    if overrides - selected:
+    if overrides - selected and not pin.get("skipped_helpers_ok"):
         raise ValueError(f"unused Sunrise helpers: {sorted(overrides - selected)}")
+    overrides &= selected
     available = files | overrides
     for name in sorted(selected):
         if name not in available or not name.startswith("src/") or not name.endswith(".rs"):
@@ -203,14 +257,26 @@ def stage(out, mod, pin):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(out.parent)
     # Require every group so an incomplete port cannot produce a partial package.
-    groups = ("world", "session", "render", "runtime")
-    patch = "".join(read(PORT / "patches" / f"{name}.patch") for name in groups)
+    patch = "".join(read(PORT / (f"{name}.patch" if "/" in name else f"patches/{name}.patch"))
+                    for name in pin.get("patches", ("world", "session", "render", "runtime")))
     patch = patch.replace("@SUNRISE_REVISION@", pin["sunrise"][:12])
+    if pin.get("skipped_helpers_ok"):
+        # Leave out the nightly port's changes to files a skipped row no longer stages.
+        sections = re.split(r"(?m)^(?=--- (?:a/\S+|/dev/null)\n\+\+\+ b/)", patch)
+        patch = "".join(s for s in sections
+                        if not s.startswith("--- ") or s.split("\n")[1][len("+++ b/"):].strip() in selected)
     subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error", "-"],
                    input=patch.encode(), cwd=out, env=env, check=True)
     for name in selected:
         if not (out / name).is_file():
             raise ValueError(f"missing staged source: {name}")
+        # The target game's names, after the nightly port's patches, which expect the nightly's.
+        rewrites = pin.get("helper_rewrites" if name.startswith("src/mixins/") else "rewrites", [])
+        if rewrites:
+            text = read(out / name)
+            for pattern, replacement in rewrites:
+                text = re.sub(pattern, replacement, text)
+            write(out / name, text)
 
 
 def archive(folder, path):
@@ -222,13 +288,13 @@ def archive(folder, path):
             package.writestr(info, file.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
 
-def generate(output, sdk=None, checkout=None, plan=None):
+def generate(output, sdk=None, checkout=None, plan=None, target="nightly"):
     output = output.absolute()
     if output.exists() or output.is_symlink():
         raise ValueError(f"output already exists: {output}")
     if any(output.resolve().is_relative_to(root) for root in (SOURCE, PORT)):
         raise ValueError("choose an output outside of the source trees")
-    pin = tomllib.loads(read(PORT / "pin.toml"))
+    pin = load_pin(target)
     mod = manifest(read(SOURCE / "horizon-mod.toml"), pin)
     if sdk:
         check_sdk(sdk, pin, mod["native"])
@@ -255,9 +321,11 @@ def main():
     parser.add_argument("--sdk", type=Path, help="check the unpacked Sunrise SDK and every mixin target")
     parser.add_argument("--checkout", type=Path, help="check the pinned Sunrise checkout and mixins patch")
     parser.add_argument("--plan", type=Path, help="check every injection in a horizon-mixins plan JSON file")
+    parser.add_argument("--target", choices=("nightly", "starling"), default="nightly",
+                        help="the game to build for: the pinned Sunrise nightly or Starling (starling/pin.toml)")
     args = parser.parse_args()
     try:
-        mod = generate(args.output, args.sdk, args.checkout, args.plan)
+        mod = generate(args.output, args.sdk, args.checkout, args.plan, args.target)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     native = mod["native"]
