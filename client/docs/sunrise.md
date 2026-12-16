@@ -91,6 +91,21 @@ uses a [native build service](https://github.com/starling-client/starling/blob/5
 Its hosted native route targets ARM64 and compiles the active mod set for the exact app build.
 The desktop source package alone cannot supply the Android game library. No Android runtime was tested.
 
+`python3 client/tools/sunrise.py OUT.smod --target starling` makes the Starling package: `client/sunrise/starling/pin.toml`
+layers its targets, skips, module files and name rewrites (`ClientGame`, `sunrise_client_lib`) over the nightly pin.
+`python3 client/tools/starling.py WORK [--mirror CLONE]` builds it the way Starling's Compile does: it checks out the
+pinned Starling commit, applies `client/sunrise/starling/game/*.patch` (skipping any the tree already has), stages the
+game as Starling's store base does and runs `tools/android_native_sdk.py mods` (x86_64 by default; Starling's Rust and
+NDK pins). Its logs are in `WORK/logs`. The game patches are Starling PRs
+[#1448](https://github.com/starling-client/starling/pull/1448) and
+[#1449](https://github.com/starling-client/starling/pull/1449); Starling's hosted service builds the package only
+once it has them.
+
+The Starling port is not finished. Every kept row passes Starling's patch stage, but our support modules don't
+compile yet against Starling's split game: methods that moved or were removed (`swing_arm`, `clip_ray`, `mob_hit`,
+`pick`…), the `Mob` and projectile field layouts, and paths such as `game::remote::*`, `super::Screen` and `super::Dim`.
+`pin.toml` lists each skipped row with its reason.
+
 ## Check a pin
 
 1. Get the [matching SDK](https://github.com/sunrise-org/sunrise/releases/tag/sdk-94256510f74e6843754e0a93fd9e4da7e45b1056)
