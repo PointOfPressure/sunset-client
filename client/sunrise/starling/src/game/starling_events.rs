@@ -56,6 +56,7 @@ impl ::sunset_core::starling::Events for Events {
         if let Some(game) = game(at) {
             super::sunset_sky::shown(game);
             slow_swing(game);
+            touch_keys(game);
             pre_tick(game);
             JUMP.with(|jump| jump.set(jump_parts(game)));
             module_keys(game);
@@ -219,38 +220,71 @@ thread_local! {
     static JUMP: std::cell::Cell<Option<[f64; 2]>> = const { std::cell::Cell::new(None) };
 }
 
-// The movement keys modules pressed or let go of: a device sets the held key and its mapping together, so where the two
-// differ it was a module.
-fn module_keys(game: &ClientGame<'_>) {
+// The movement keys: Sunset reads and writes the held keys, Starling moves by its key mappings and the touch stick.
+const MOVE_KEYS: [KeyCode; 7] =
+    [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyA, KeyCode::KeyD, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::ControlLeft];
+// A bit for each of them: held here for a touch button or the stick, and let go of by a module while still pressed.
+static TOUCH_HELD: AtomicUsize = AtomicUsize::new(0);
+static LET_GO: AtomicUsize = AtomicUsize::new(0);
+
+// What the player presses, by the mappings (keys, touch buttons, the toggles) and the stick's eight directions.
+fn pressed(game: &ClientGame<'_>) -> usize {
     use sunrise_client::keybinds::VanillaMappingSlot;
-    static WAS: AtomicUsize = AtomicUsize::new(0);
-    static OFF: AtomicUsize = AtomicUsize::new(0);
-    const KEYS: [KeyCode; 7] = [
-        KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyA, KeyCode::KeyD, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::ControlLeft,
-    ];
-    let client = &game.client;
-    let (was, was_off) = (WAS.load(Ordering::Relaxed), OFF.load(Ordering::Relaxed));
-    let (mut held, mut on, mut off) = (0, 0, 0);
-    if client.screen == Screen::Playing {
-        for (i, key) in KEYS.iter().enumerate() {
-            let bit = 1 << i;
-            let raw = client.keys.raw(key);
-            let mapped = VanillaMappingSlot::by_default_key(*key).is_some_and(|slot| client.vanilla_mappings.is_down(slot));
-            // A toggled sneak or sprint stays down with its key up.
-            let toggles = (i == 5 && client.settings.toggle_crouch) || (i == 6 && client.settings.toggle_sprint);
-            if raw {
-                held |= bit;
-                // A key the player holds that is mapped to something else is not a module's.
-                if !mapped && !client.physical_keys.contains(key) {
-                    on |= bit;
-                }
-            } else if mapped && !toggles && (was | was_off) & bit != 0 {
-                off |= bit;
+    if game.client.screen != Screen::Playing {
+        return 0;
+    }
+    let mut bits = 0;
+    for (i, key) in MOVE_KEYS.iter().enumerate() {
+        if VanillaMappingSlot::by_default_key(*key).is_some_and(|slot| game.client.vanilla_mappings.is_down(slot)) {
+            bits |= 1 << i;
+        }
+    }
+    if let Some([left, forward]) = game.touch_move_stick() {
+        // The sine of 22.5 degrees: a stick between two directions presses both.
+        let part = left.hypot(forward) * 0.383;
+        if part > 0.0 {
+            for (i, along) in [forward, -forward, left, -left].into_iter().enumerate() {
+                bits |= usize::from(along > part) << i;
             }
         }
     }
-    WAS.store(held, Ordering::Relaxed);
-    OFF.store(off, Ordering::Relaxed);
+    bits
+}
+
+// Before the modules: a touch button and the stick hold their keys as a keyboard does.
+fn touch_keys(game: &mut ClientGame<'_>) {
+    use sunrise_client_lib::held::Source;
+    let (down, let_go) = (pressed(game), LET_GO.load(Ordering::Relaxed));
+    let mut held = TOUCH_HELD.load(Ordering::Relaxed);
+    for (i, key) in MOVE_KEYS.iter().enumerate() {
+        let bit = 1 << i;
+        if down & bit != 0 && let_go & bit == 0 && !game.client.keys.raw(key) {
+            game.client.keys.press(*key, Source::Pad);
+            held |= bit;
+        } else if down & bit == 0 && held & bit != 0 {
+            game.client.keys.release(key, Source::Pad);
+            held &= !bit;
+        }
+    }
+    TOUCH_HELD.store(held, Ordering::Relaxed);
+}
+
+// After them: the keys they pressed or let go of go into the tick's move (starling.rs movement).
+fn module_keys(game: &ClientGame<'_>) {
+    let down = pressed(game);
+    let (mut on, mut off) = (0, 0);
+    if game.client.screen == Screen::Playing {
+        for (i, key) in MOVE_KEYS.iter().enumerate() {
+            let bit = 1 << i;
+            match (game.client.keys.raw(key), down & bit != 0) {
+                // A key the player holds that is mapped to something else is not a module's.
+                (true, false) if !game.client.physical_keys.contains(key) => on |= bit,
+                (false, true) => off |= bit,
+                _ => {}
+            }
+        }
+    }
+    LET_GO.store(off, Ordering::Relaxed);
     ::sunset_core::starling::set_module_keys(on as u8, off as u8);
 }
 
