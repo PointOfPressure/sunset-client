@@ -1844,6 +1844,11 @@
      if let Some(r) = game.client.renderer.0.as_mut() {
 -        r.fullbright = game.client.settings.extras.fullbright;
          crate::game::sunset_atmosphere_renderer::release(r);
+@@ -323,3 +323,3 @@ pub(super) fn camera_takes_mouse() -> bool {
+ // Mouse movement goes to the camera instead of the player: true when it did.
+-pub(super) fn turn(game: &mut ClientGame<'_>, xo: f64, yo: f64) -> bool {
++pub(super) fn turn(game: &ClientGame<'_>, xo: f64, yo: f64) -> bool {
+     let _ = game;
 @@ -769,3 +769,3 @@ fn xray(game: &mut ClientGame<'_>, mods: &[Module]) {
          if want.is_some()
 -            && std::sync::Arc::as_ptr(&game.pack.context.hidden_states).cast::<u8>() as usize
@@ -1971,13 +1976,43 @@
 -                super::sunset_hud_bars::plain(|| game.draw_item_model(batch, &stack, x, y));
 +                super::sunset_hud_bars::plain(|| game.draw_item_model(batch, &stack, x, y, 0));
                  batch.scale_since(start, x, y, size / 16.0, size / 16.0);
+--- a/src/game/runtime_gui.rs
++++ b/src/game/runtime_gui.rs
+@@ -706,3 +706,5 @@ pub(super) fn open_gui(game: &mut ClientGame<'_>) {
+     game.client.keys.clear();
+-    game.capture(false);
++    if !super::sunset_starling_events::open_screen(game) {
++        return;
++    }
+     with(|s| {
+@@ -729,5 +731,3 @@ pub(super) fn close_gui(game: &mut ClientGame<'_>) {
+     save(game);
+-    if game.client.screen == Screen::Playing {
+-        game.capture(true);
+-    }
++    super::sunset_starling_events::close_screen(game);
+ }
 --- a/src/game/runtime_hud.rs
 +++ b/src/game/runtime_hud.rs
+@@ -84,3 +84,3 @@ pub(super) fn hud(game: &mut ClientGame<'_>, batch: &mut HudBatch, corners: &mut
+         let real = batch.scale;
+-        if game.client.screen == Screen::Playing && with(|s| s.gui.open && !s.gui.closing) {
++        if super::sunset_starling_events::menu_shown(game) && with(|s| !s.gui.closing) {
+             batch.scale = real * scale;
 @@ -238,3 +238,3 @@ pub(super) fn hud(game: &mut ClientGame<'_>, batch: &mut HudBatch, corners: &mut
              if hud.b("FPS") {
 -                info.push(("FPS", format!("{} FPS", game.native_frame_rate().0)));
 +                info.push(("FPS", format!("{} FPS", game.frames_per_second())));
              }
+@@ -344,3 +344,3 @@ pub(super) fn hud(game: &mut ClientGame<'_>, batch: &mut HudBatch, corners: &mut
+     if with(|s| s.gui.open) {
+-        if game.client.screen == Screen::Playing && game.player.is_some() {
++        if super::sunset_starling_events::menu_shown(game) && game.player.is_some() {
+             // The world dims behind the panels by Background dim (percent), the one fill behind them.
+@@ -351,2 +351,3 @@ pub(super) fn hud(game: &mut ClientGame<'_>, batch: &mut HudBatch, corners: &mut
+             draw_gui(game, &mods, w / scale, h / scale, 1.0 / (batch.scale * scale), &mut gui_shapes);
++            with(|s| super::sunset_starling_events::targets(s));
+         } else {
 --- a/src/game/runtime_inventory.rs
 +++ b/src/game/runtime_inventory.rs
 @@ -411,3 +411,3 @@ pub(super) fn middle_click(game: &mut ClientGame<'_>) {
@@ -2605,6 +2640,54 @@
  pub mod particles;
 +pub mod starling;
  pub mod sync;
+@@ -59,2 +60,47 @@ impl mod_api::Hooks for Sunset {
+     }
++
++    // The events that stand in for the hooks Starling gives no replacement slot (starling.rs).
++    fn client_tick_pre(&self, host: &mut dyn mod_api::ClientHost, _event: &mut mod_api::ClientTickPreEvent) {
++        if let Some(events) = starling::events() {
++            events.tick(starling::game(host));
++        }
++    }
++
++    fn mouse_button_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::MouseButtonPreEvent) -> mod_api::Flow {
++        taken(starling::events().is_some_and(|e| e.mouse(starling::game(host), event.button, event.pressed)))
++    }
++
++    fn screen_key_pressed_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> mod_api::Flow {
++        taken(starling::events().is_some_and(|e| e.key(starling::game(host), event.screen.id, event.key)))
++    }
++
++    fn screen_char_typed_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ScreenCharTypedPreEvent<'_>) -> mod_api::Flow {
++        taken(starling::events().is_some_and(|e| e.typed(starling::game(host), event.c)))
++    }
++
++    fn screen_mouse_scrolled_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> mod_api::Flow {
++        taken(starling::events().is_some_and(|e| e.wheel(starling::game(host), event.scroll[1] as f32)))
++    }
++
++    fn compute_fov(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ComputeFovEvent) {
++        if let Some(factor) = starling::events().and_then(|e| e.zoom(starling::game_ref(host))) {
++            event.degrees /= factor;
++        }
++    }
++
++    fn player_turn(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::PlayerTurnEvent) {
++        if let Some(events) = starling::events() {
++            [event.x, event.y] = events.turn(starling::game_ref(host), [event.x, event.y]);
++        }
++    }
++
++    fn movement_input_update(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::MovementInputUpdateEvent<'_>) {
++        if lifecycle::RUNTIME.running() {
++            starling::movement(event.input);
++        }
++    }
++}
++
++fn taken(taken: bool) -> mod_api::Flow {
++    if taken { mod_api::Flow::Cancel } else { mod_api::Flow::Continue }
+ }
 --- a/src/mixins/combat_use.rs
 +++ b/src/mixins/combat_use.rs
 @@ -8,2 +8,4 @@ fn sunset_combat_use(game: &mut crate::game::ClientGame<'_>) -> std::ops::Contro
@@ -2649,3 +2732,13 @@
 +        && state.layers.iter().all(|l| view::is_flat_display(&l.matrix, left));
 +    let (native, native_block) = (false, false);
      // A blocking sword (Kill Aura's Legacy AutoBlock, Block on right click, or Horizon's own block): the main hand's. It
+--- a/src/mixins/sky_frame.rs
++++ b/src/mixins/sky_frame.rs
+@@ -5,2 +5,3 @@ fn sunset_sky_frame(game: &mut crate::game::ClientGame<'_>) {
+     crate::game::sunset_packets::register();
++    crate::game::sunset_starling_events::register(game);
+     crate::game::sunset::finish_shutdown(game);
+@@ -19,2 +20,3 @@ fn sunset_sky_frame(game: &mut crate::game::ClientGame<'_>) {
+     crate::game::sunset_chat_suggest::frame(game);
++    crate::game::sunset_starling_events::frame(game);
+ }

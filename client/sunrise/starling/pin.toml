@@ -8,20 +8,16 @@ ndk = "28.2.13676358"
 # No counterpart in Starling (removed, or a signature or file Starling will not slot).
 skip_mixins = [
     "gui_move_incoming_boundary",  # the game build gives it no replacement slot
-    "hud",  # hud_layers_body uses matches!, which horizon-mixins will not patch around
-    "pretick",  # no Starling counterpart
+    "pretick",  # by a mod API event instead (src/starling.rs)
     "sky_shown",  # it is not replaceable: `const`, `async`, `unsafe`, `self` by value, `impl Trait`
-    "chat_suggest_key",  # E_INVALID_HELPER: cancellable hook helper must return core::ops::ControlFlow<Tar
-    "chat_suggest_click",  # E_INVALID_HELPER: cancellable hook helper must return core::ops::ControlFlow<Tar
-    "press",  # no Starling counterpart
+    "press",  # by a mod API event instead (src/starling.rs)
     "sort_draw",  # no Starling counterpart
     "sort_press",  # no Starling counterpart
     "sort",  # no Starling counterpart
-    "zoom-fov",  # no Starling counterpart
-    "zoom-turn",  # no Starling counterpart
-    "turn",  # E_INVALID_HELPER: cancellable hook helper must return core::ops::ControlFlow<Tar
+    "zoom-fov",  # by a mod API event instead (src/starling.rs)
+    "zoom-turn",  # by a mod API event instead (src/starling.rs)
+    "turn",  # by a mod API event instead (src/starling.rs)
     "swing-hand",  # no Starling counterpart
-    "particle-add",  # E_INVALID_HELPER: cancellable hook helper must return core::ops::ControlFlow<Tar
     "boat-ride",  # E_INVALID_HELPER: cancellable hook helper must return core::ops::ControlFlow<Tar
     "liquid_pick",  # no Starling counterpart
     "portal_before",  # its call moved into an #[inline(always)] function
@@ -40,11 +36,10 @@ skip_mixins = [
     "chunk_packet",  # no Starling counterpart
     "debug_chat",  # targets sunrise_client_render: Starling's patch crate for it lacks the crate's o
     "mount_hearts",  # no Starling counterpart
-    "multitask_click",  # no Starling counterpart
-    "mouse_key",  # no Starling counterpart
+    "multitask_click",  # by a mod API event instead (src/starling.rs)
+    "mouse_key",  # by a mod API event instead (src/starling.rs)
     "tab_marks_local",  # it is not replaceable: `const`, `async`, `unsafe`, `self` by value, `impl Trait`
-    "screen_keys",  # E_UNSUPPORTED_SCOPE: function-local `use` binds `Keys`, which the helper or its 
-    "screen_move",  # no Starling counterpart
+    "screen_keys",  # by a mod API event instead (src/starling.rs)
     "equip-legacy",  # no Starling counterpart
     "hunger_bars",  # no Starling counterpart
     "mount_xp",  # E_UNSUPPORTED_CONTROL_FLOW: RETURN cannot cover implicit exits through `?`; use 
@@ -125,6 +120,69 @@ bindings = [
     { name = "seed", ty = "i32", value = "seed" },
 ]
 
+# HEAD hooks of the overlay's own, where Starling's function differs from the nightly's (src/mixins/starling_*.rs).
+[replace.hud]
+target = "sunrise_client_gameplay::game::client_side::extras::crate::game::ClientGame::draw_extras"
+kind = "HEAD"
+helper = "src/mixins/starling_hud.rs"
+bindings = [
+    { name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" },
+    { name = "batch", ty = "&mut sunrise_client::hud::HudBatch", value = "&mut *batch" },
+]
+
+[replace.chat_suggest_key]
+target = "sunrise_client_gameplay::game::client_side::chat::crate::game::ClientGame::chat_key_code"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_chat_key.rs"
+bindings = [
+    { name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" },
+    { name = "key", ty = "winit::keyboard::KeyCode", value = "key" },
+]
+
+[replace.chat_suggest_click]
+target = "sunrise_client_gameplay::game::client_side::chat::crate::game::ClientGame::chat_click"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_chat_click.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[replace.particle-add]
+target = "sunrise_client_render::particles::ParticleEngine::add_with"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_particle.rs"
+bindings = [{ name = "options", ty = "&ParticleOptions", value = "options" }]
+
+[replace.screen_move]
+target = "sunrise_client_gameplay::game::client_side::remote_vehicles::crate::game::ClientGame::remote_ride"
+kind = "HEAD"
+helper = "src/mixins/starling_move.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[replace.screen_keys_after]
+target = "sunrise_client_gameplay::game::client_side::passengers_client::ClientGame::seat_own_stands"
+kind = "HEAD"
+helper = "src/mixins/starling_move_after.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[replace.noslow]
+target = "sunrise_game_data::move_input::modify_input"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_noslow.rs"
+bindings = [
+    { name = "input", ty = "[f32; 2]", value = "input" },
+    { name = "item_use", ty = "Option<f32>", value = "item_use" },
+    { name = "sneaking", ty = "Option<f32>", value = "sneaking" },
+]
+
+[[module]]
+id = "starling_events"
+file = "crates/sunrise-client-gameplay/src/game.rs"
+name = "sunset_starling_events"
+source = "src/game/starling_events.rs"
+
 [[module]]
 id = "starling"
 file = "crates/sunrise-client-gameplay/src/game.rs"
@@ -172,7 +230,6 @@ wgpu = { version = "30.0.1", default-features = false }
 "totem-pose" = "sunrise_client_lib::item_activation::animation_pose"
 "totem-tick" = "sunrise_client_lib::item_activation::ItemActivation::tick"
 "timer" = "sunrise_sim::clock::FixedStep::advance"
-"noslow" = "sunrise_game_data::move_input::modify_input"
 "mouse_before" = "sunrise_client_gameplay::game::client_side::pointer_capture::crate::game::ClientGame::apply_mouse_look"
 "mouse_after" = "sunrise_client_gameplay::game::client_side::pointer_capture::crate::game::ClientGame::apply_mouse_look"
 "mob_hit" = "sunrise_client_gameplay::game::client_side::player_client::crate::game::ClientGame::client_mob_hit"
@@ -207,7 +264,6 @@ wgpu = { version = "30.0.1", default-features = false }
 "auto_sign_open" = "sunrise_client_gameplay::game::client_side::sign_edit::ClientGame::remote_open_sign_editor"
 "ambience-fog" = "sunrise_client_gameplay::game::client_side::render_tick::crate::game::ClientGame::frame_fog"
 "scoreboard_offset" = "sunrise_client_gameplay::game::client_side::scoreboard_client::crate::game::ClientGame::draw_scoreboard"
-"screen_keys_after" = "sunrise_client_gameplay::game::client_side::passengers_client::ClientGame::seat_own_stands"
 "menu_dark" = "sunrise_client_gameplay::game::client_side::screen_backgrounds_client::crate::game::ClientGame::render_transparent_background"
 "hurt-cam" = "sunrise_client_gameplay::game::client_side::fov::ClientGame::bob_matrix"
 "equip-hold" = "sunrise_client_gameplay::game::client_side::hand::crate::game::ClientGame::tick_hand"
