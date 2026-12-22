@@ -1,0 +1,2651 @@
+--- a/src/game/anchor_aura.rs
++++ b/src/game/anchor_aura.rs
+@@ -390,4 +390,4 @@ fn proposal(game: &ClientGame<'_>, m: &Module, p: [i32; 3], target: u32, budget:
+         for mob in game.entities.mobs.iter().filter(|m| m.kind.id == "minecraft:player" && !m.removed && m.alive()) {
+-            if Some(mob.id) == super::sunset::own_id(game)
+-                || crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.id) == Some(3)
++            if Some(mob.core.id) == super::sunset::own_id(game)
++                || crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.core.id) == Some(3)
+             {
+--- a/src/game/anchor_catch.rs
++++ b/src/game/anchor_catch.rs
+@@ -272,5 +272,5 @@ fn find(game: &mut ClientGame<'_>, m: &Module) -> Option<Job> {
+         .iter()
+-        .filter(|p| p.kind == sunrise_client_lib::projectiles::ProjectileKind::EnderPearl && p.id != 0 && !p.stuck)
+-        .filter(|p| util::dist(eye, [p.position.x, p.position.y, p.position.z]) <= m.n("Scan range"))
+-        .map(|p| p.id)
++        .filter(|p| p.kind == sunrise_client_lib::projectiles::ProjectileKind::EnderPearl && p.core.id != 0 && !p.stuck)
++        .filter(|p| util::dist(eye, [p.core.position.x, p.core.position.y, p.core.position.z]) <= m.n("Scan range"))
++        .map(|p| p.core.id)
+         .collect();
+@@ -313,3 +313,3 @@ fn find(game: &mut ClientGame<'_>, m: &Module) -> Option<Job> {
+ fn eta(game: &ClientGame<'_>, job: &Job) -> Option<(u32, Option<[f64; 3]>)> {
+-    if !game.entities.projectiles.iter().any(|p| p.id == job.pearl && !p.stuck) {
++    if !game.entities.projectiles.iter().any(|p| p.core.id == job.pearl && !p.stuck) {
+         return Some((0, None));
+@@ -320,3 +320,3 @@ fn eta(game: &ClientGame<'_>, job: &Job) -> Option<(u32, Option<[f64; 3]>)> {
+ fn thrower_at(game: &ClientGame<'_>, job: &Job) -> Option<[f64; 3]> {
+-    game.entities.mobs.iter().find(|x| x.id == job.thrower && x.alive() && !x.removed).map(|x| [x.position.x, x.position.y, x.position.z])
++    game.entities.mobs.iter().find(|x| x.core.id == job.thrower && x.alive() && !x.removed).map(|x| [x.core.position.x, x.core.position.y, x.core.position.z])
+ }
+@@ -516,3 +516,3 @@ pub(super) fn pre_tick(game: &mut ClientGame<'_>, busy: bool) {
+                     let there = thrower_at(game, &job).is_some_and(|at| util::dist(at, util::center_of(job.anchor)) <= 4.0);
+-                    let hurt = game.entities.mobs.iter().find(|x| x.id == job.thrower).is_some_and(|x| x.hurt_time > 0);
++                    let hurt = game.entities.mobs.iter().find(|x| x.core.id == job.thrower).is_some_and(|x| x.hurt_time > 0);
+                     let health = game.player.as_ref().map_or(0.0, |p| f64::from(p.health.health() + p.health.absorption()));
+--- a/src/game/anti_trap.rs
++++ b/src/game/anti_trap.rs
+@@ -57,6 +57,6 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+     if hide("minecraft:armor_stand") {
+-        game.entities.armor_stands.retain(|e| !near(e.position.x, e.position.y, e.position.z));
++        game.entities.armor_stands.retain(|e| !near(e.core.position.x, e.core.position.y, e.core.position.z));
+     }
+     if hide("minecraft:minecart") {
+-        game.entities.carts.retain(|e| riding == Some(e.id) || !near(e.position.x, e.position.y, e.position.z));
++        game.entities.carts.retain(|e| riding == Some(e.core.id) || !near(e.core.position.x, e.core.position.y, e.core.position.z));
+     }
+@@ -66,3 +66,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+     if hide("minecraft:oak_boat") {
+-        game.entities.boats.retain(|e| riding == Some(e.id) || !near(e.position.x, e.position.y, e.position.z));
++        game.entities.boats.retain(|e| riding == Some(e.core.id) || !near(e.core.position.x, e.core.position.y, e.core.position.z));
+     }
+--- a/src/game/antibot.rs
++++ b/src/game/antibot.rs
+@@ -113,6 +113,6 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+         for mob in game.entities.mobs.iter().filter(|m| m.kind.id == "minecraft:player" && m.alive() && !m.removed) {
+-            if let Some(uuid) = crate::game::client_side::remote_client::sunset_combat_remote::player_uuid(game, mob.id) {
++            if let Some(uuid) = crate::game::client_side::remote_client::sunset_combat_remote::player_uuid(game, mob.core.id) {
+                 *s.uuids.entry(uuid).or_default() += 1;
+             }
+-            if let Some(name) = game.remote_player_name(mob.id) {
++            if let Some(name) = game.remote_player_name(mob.core.id) {
+                 *s.names.entry(name_hash(name)).or_default() += 1;
+@@ -122,7 +122,7 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+         let own = s.entity;
+-        for mob in game.entities.mobs.iter().filter(|m| m.alive() && !m.removed && Some(m.id as i32) != own) {
+-            let uuid = game.persist.uuids.get(&mob.id).map(|parts| sunrise_client_lib::lan::playerdata::ints_uuid(*parts));
+-            s.tracker.identify(now, mob.id, uuid, mob.age);
+-            let position = crate::game::client_side::remote_client::sunset_combat_remote::entity_position(game, mob.id)
+-                .unwrap_or([mob.position.x, mob.position.y, mob.position.z]);
++        for mob in game.entities.mobs.iter().filter(|m| m.alive() && !m.removed && Some(m.core.id as i32) != own) {
++            let uuid = game.persist.uuids.get(&mob.core.id).map(|parts| sunrise_client_lib::lan::playerdata::ints_uuid(*parts));
++            s.tracker.identify(now, mob.core.id, uuid, mob.age);
++            let position = crate::game::client_side::remote_client::sunset_combat_remote::entity_position(game, mob.core.id)
++                .unwrap_or([mob.core.position.x, mob.core.position.y, mob.core.position.z]);
+             if position.iter().chain(local.iter()).any(|v| !v.is_finite())
+@@ -131,6 +131,6 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+             let player = mob.kind.id == "minecraft:player";
+-            let name = game.remote_player_name(mob.id);
++            let name = game.remote_player_name(mob.core.id);
+             let b = mob.bounds();
+             let (lo, hi) = (b.min_position(), b.max_position());
+-            let mode = crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.id);
++            let mode = crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.core.id);
+             let mode = uuid.and_then(|id| s.modes.get(&id).copied()).filter(|known| Some(*known) == mode);
+@@ -139,3 +139,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+             s.tracker.observe(now, Observation {
+-                id: mob.id, uuid, player, info: crate::game::client_side::remote_client::sunset_combat_remote::player_has_info(game, mob.id),
++                id: mob.core.id, uuid, player, info: crate::game::client_side::remote_client::sunset_combat_remote::player_has_info(game, mob.core.id),
+                 invalid_name: name.is_some_and(invalid_name), duplicate,
+@@ -144,3 +144,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+                 scale: f64::from(mob.extra.model_scale), size: [hi.x - lo.x, hi.y - lo.y, hi.z - lo.z],
+-                on_ground: mob.on_ground, flying: mob.extra.fall_flying,
++                on_ground: mob.ground.on_ground, flying: mob.extra.fall_flying,
+                 age: mob.age, invisible: mob.invisible,
+@@ -176,6 +176,6 @@ pub(super) fn diagnostics(game: &ClientGame<'_>, id: Option<u32>) -> Vec<String>
+         for mob in game.entities.mobs.iter().filter(|m| id.map_or_else(
+-            || super::sunset_util::dist(local, [m.position.x, m.position.y, m.position.z]) < 12.0,
+-            |id| id == m.id,
++            || super::sunset_util::dist(local, [m.core.position.x, m.core.position.y, m.core.position.z]) < 12.0,
++            |id| id == m.core.id,
+         )).take(8) {
+-            let d = s.tracker.decision(mob.id);
++            let d = s.tracker.decision(mob.core.id);
+             let reasons = [
+@@ -187,8 +187,8 @@ pub(super) fn diagnostics(game: &ClientGame<'_>, id: Option<u32>) -> Vec<String>
+             ].into_iter().filter_map(|(bit, label)| (d.reasons & bit != 0).then_some(label)).collect::<Vec<_>>().join(", ");
+-            let mode = crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.id);
+-            let mode_known = crate::game::client_side::remote_client::sunset_combat_remote::player_uuid(game, mob.id)
++            let mode = crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.core.id);
++            let mode_known = crate::game::client_side::remote_client::sunset_combat_remote::player_uuid(game, mob.core.id)
+                 .and_then(|uuid| s.modes.get(&uuid)).is_some_and(|known| Some(*known) == mode);
+             out.push(format!("id={} {} {:?} observed={} confidence={} scale={:.3} info={} mode={:?} known={}: {}",
+-                mob.id, game.remote_player_name(mob.id).unwrap_or(&mob.kind.id), d.class, d.observed, d.confidence, mob.extra.model_scale,
+-                crate::game::client_side::remote_client::sunset_combat_remote::player_has_info(game, mob.id),
++                mob.core.id, game.remote_player_name(mob.core.id).unwrap_or(&mob.kind.id), d.class, d.observed, d.confidence, mob.extra.model_scale,
++                crate::game::client_side::remote_client::sunset_combat_remote::player_has_info(game, mob.core.id),
+                 mode, mode_known,
+--- a/src/game/api.rs
++++ b/src/game/api.rs
+@@ -979,3 +979,3 @@ pub(super) fn entities(game: &ClientGame<'_>) -> Vec<Entity> {
+         .iter()
+-        .filter(|m| m.alive() && !m.removed && Some(m.id) != own)
++        .filter(|m| m.alive() && !m.removed && Some(m.core.id) != own)
+         .map(|m| {
+@@ -983,5 +983,5 @@ pub(super) fn entities(game: &ClientGame<'_>) -> Vec<Entity> {
+             let player = m.kind.id == "minecraft:player";
+-            let pos = [m.position.x, m.position.y, m.position.z];
++            let pos = [m.core.position.x, m.core.position.y, m.core.position.z];
+             Entity {
+-                id: m.id,
++                id: m.core.id,
+                 kind: m.kind.id.to_string(),
+@@ -1112,3 +1112,4 @@ pub(super) fn use_item(game: &mut ClientGame<'_>) -> Result<(), String> {
+     }
+-    game.use_item().map(|_| ()).map_err(|e| format!("The game couldn't use the item: {e}"))
++    game.remote_use(mod_api::InteractionAttempt::Press);
++    Ok(())
+ }
+--- a/src/game/aura.rs
++++ b/src/game/aura.rs
+@@ -463,3 +463,3 @@ fn stab_hits(game: &ClientGame<'_>, m: &Module, eye: [f64; 3], look: (f32, f32),
+     let friend = |id: u32| game.remote_player_name(id).is_some_and(|n| friends.iter().any(|f| f.eq_ignore_ascii_case(n)));
+-    hits.iter().any(|(i, _)| game.entities.mobs[*i].id == t.id) && !hits.iter().any(|(i, _)| friend(game.entities.mobs[*i].id))
++    hits.iter().any(|(i, _)| game.entities.mobs[*i].core.id == t.id) && !hits.iter().any(|(i, _)| friend(game.entities.mobs[*i].core.id))
+ }
+@@ -467,3 +467,3 @@ fn stab_hits(game: &ClientGame<'_>, m: &Module, eye: [f64; 3], look: (f32, f32),
+ fn entity_check(game: &ClientGame<'_>, m: &Module, t: &Target, eye: [f64; 3]) -> bool {
+-    game.entities.mobs.iter().find(|mob| mob.id == t.id).is_some_and(|mob| target_filters(game, m, mob, t))
++    game.entities.mobs.iter().find(|mob| mob.core.id == t.id).is_some_and(|mob| target_filters(game, m, mob, t))
+         && reach(eye, t) <= m.n("Range")
+@@ -668,3 +668,3 @@ fn knockback_plan(game: &ClientGame<'_>, t: &Target, eye: [f64; 3], legacy: bool
+     let plan = super::sunset_aura_knockback::plan_for(game, t)?;
+-    let hurt = game.entities.mobs.iter().any(|x| x.id == t.id && x.hurt_time > 0);
++    let hurt = game.entities.mobs.iter().any(|x| x.core.id == t.id && x.hurt_time > 0);
+     (hurt || plan.score >= 120.0 || reach(eye, t) <= 2.6).then_some(plan)
+@@ -752,3 +752,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: &Module, crits: bool) {
+         let mut scored: Vec<(f64, Target)> = list.into_iter().map(|t| {
+-            let hurt = game.entities.mobs.iter().any(|x| x.id == t.id && x.hurt_time > 0);
++            let hurt = game.entities.mobs.iter().any(|x| x.core.id == t.id && x.hurt_time > 0);
+             let turn = aim::angle(look, look_at(eye, centre(&t)));
+@@ -763,3 +763,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: &Module, crits: bool) {
+         // Who can take a hit soonest; the sort keeps Priority's order among equals.
+-        let hurt = |t: &Target| game.entities.mobs.iter().find(|x| x.id == t.id).map_or(0, |x| x.hurt_time);
++        let hurt = |t: &Target| game.entities.mobs.iter().find(|x| x.core.id == t.id).map_or(0, |x| x.hurt_time);
+         list.sort_by_key(hurt);
+@@ -1019,3 +1019,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: &Module, crits: bool) {
+         // Velocity boost hits back through it.
+-        let hurt = game.entities.mobs.iter().find(|x| x.id == t.id).map_or(0, |x| x.hurt_time);
++        let hurt = game.entities.mobs.iter().find(|x| x.core.id == t.id).map_or(0, |x| x.hurt_time);
+         let guarded = if legacy {
+@@ -1144,3 +1144,3 @@ pub(super) fn post_tick(game: &mut ClientGame<'_>) {
+ pub(super) fn eligible(game: &ClientGame<'_>, m: &Module, id: u32) -> bool {
+-    game.eye_position().zip(game.entities.mobs.iter().find(|mob| mob.id == id))
++    game.eye_position().zip(game.entities.mobs.iter().find(|mob| mob.core.id == id))
+         .is_some_and(|(eye, mob)| entity_check(game, m, &mob_target(mob), eye))
+@@ -1156,3 +1156,3 @@ fn observe_hits(game: &ClientGame<'_>) {
+     for (id, tick) in pending {
+-        let hurt = game.entities.mobs.iter().find(|x| x.id == id).map(|x| x.hurt_time);
++        let hurt = game.entities.mobs.iter().find(|x| x.core.id == id).map(|x| x.hurt_time);
+         match hurt {
+@@ -1241,3 +1241,3 @@ pub(super) fn draw_target(game: &ClientGame<'_>, w: f32, h: f32, potato: bool, o
+     };
+-    let (Some(mob), Some(eye)) = (game.entities.mobs.iter().find(|x| x.id == id), game.eye_position()) else {
++    let (Some(mob), Some(eye)) = (game.entities.mobs.iter().find(|x| x.core.id == id), game.eye_position()) else {
+         return;
+@@ -1282,3 +1282,3 @@ pub(super) fn punch_projectiles(game: &mut ClientGame<'_>) -> bool {
+         .iter()
+-        .filter(|p| p.id != 0 && !p.stuck && !(p.id == last.0 && now < last.1 + 10))
++        .filter(|p| p.core.id != 0 && !p.stuck && !(p.core.id == last.0 && now < last.1 + 10))
+         .filter_map(|p| {
+@@ -1290,4 +1290,4 @@ pub(super) fn punch_projectiles(game: &mut ClientGame<'_>) -> bool {
+             };
+-            let v = [p.velocity.x, p.velocity.y, p.velocity.z];
+-            let next = [p.position.x + v[0], p.position.y + v[1], p.position.z + v[2]];
++            let v = [p.core.velocity.x, p.core.velocity.y, p.core.velocity.z];
++            let next = [p.core.position.x + v[0], p.core.position.y + v[1], p.core.position.z + v[2]];
+             let centre = [next[0], next[1] + half, next[2]];
+@@ -1300,3 +1300,3 @@ pub(super) fn punch_projectiles(game: &mut ClientGame<'_>) -> bool {
+             let distance = (gap[0] * gap[0] + gap[1] * gap[1] + gap[2] * gap[2]).sqrt();
+-            (distance.is_finite() && distance <= 2.9).then_some((distance, p.id, centre))
++            (distance.is_finite() && distance <= 2.9).then_some((distance, p.core.id, centre))
+         })
+@@ -1309,3 +1309,3 @@ pub(super) fn punch_projectiles(game: &mut ClientGame<'_>) -> bool {
+     let turning = super::sunset::try_turn_then("Projectiles", yaw, pitch, move |game| {
+-        if game.entities.projectiles.iter().any(|p| p.id == id && !p.stuck) {
++        if game.entities.projectiles.iter().any(|p| p.core.id == id && !p.stuck) {
+             game.send(S::Attack(play::Attack { id: id as i32 }));
+--- a/src/game/aura_base.rs
++++ b/src/game/aura_base.rs
+@@ -3,3 +3,4 @@ use crate::game::sunset_starling::prelude::*;
+ use crate::game::sunset_util as util;
+-use crate::game::{ClientGame, Hit};
++use crate::game::ClientGame;
++use sunrise_gameplay_common::game::Hit;
+ #[derive(Clone, Copy, Debug, PartialEq)]
+--- a/src/game/auto_mace.rs
++++ b/src/game/auto_mace.rs
+@@ -205,3 +205,3 @@ fn friend(game: &ClientGame<'_>, id: u32) -> bool {
+ fn mob<'a>(game: &'a ClientGame<'_>, id: u32) -> Option<&'a Mob> {
+-    game.entities.mobs.iter().find(|m| m.id == id && m.alive() && !m.removed)
++    game.entities.mobs.iter().find(|m| m.core.id == id && m.alive() && !m.removed)
+ }
+@@ -209,3 +209,3 @@ fn mob<'a>(game: &'a ClientGame<'_>, id: u32) -> Option<&'a Mob> {
+ fn eye_of(mob: &Mob) -> [f64; 3] {
+-    [mob.position.x, mob.position.y + mob.eye_height(), mob.position.z]
++    [mob.core.position.x, mob.core.position.y + mob.eye_height(), mob.core.position.z]
+ }
+@@ -214,3 +214,3 @@ fn eye_of(mob: &Mob) -> [f64; 3] {
+ fn distance(game: &ClientGame<'_>, mob: &Mob) -> f64 {
+-    game.player.as_ref().map_or(f64::INFINITY, |p| p.position.distance_squared(mob.position).sqrt())
++    game.player.as_ref().map_or(f64::INFINITY, |p| p.position.distance_squared(mob.core.position).sqrt())
+ }
+@@ -223,7 +223,7 @@ fn nearest_flat(game: &ClientGame<'_>, range: f64) -> Option<u32> {
+         .iter()
+-        .filter(|t| t.kind.id == "minecraft:player" && t.alive() && !t.removed && Some(t.id) != own)
+-        .filter(|t| !friend(game, t.id) && !super::sunset_parity::fake(t.id))
++        .filter(|t| t.kind.id == "minecraft:player" && t.alive() && !t.removed && Some(t.core.id) != own)
++        .filter(|t| !friend(game, t.core.id) && !super::sunset_parity::fake(t.core.id))
+         .filter_map(|t| {
+-            let d = (t.position.x - p.position.x).powi(2) + (t.position.z - p.position.z).powi(2);
+-            (d <= range * range).then_some((t.id, d))
++            let d = (t.core.position.x - p.position.x).powi(2) + (t.core.position.z - p.position.z).powi(2);
++            (d <= range * range).then_some((t.core.id, d))
+         })
+@@ -237,3 +237,3 @@ fn crosshair(game: &ClientGame<'_>) -> Option<u32> {
+     let target = &game.entities.mobs[index];
+-    (game.before_block(distance) && target.kind.id == "minecraft:player").then_some(target.id)
++    (game.before_block(distance) && target.kind.id == "minecraft:player").then_some(target.core.id)
+ }
+@@ -287,4 +287,4 @@ fn silent_target(game: &ClientGame<'_>, m: &Module) -> Option<(u32, (f32, f32))>
+     let mut best: Option<(&Mob, f64)> = None;
+-    for target in game.entities.mobs.iter().filter(|t| util::player_enemy(game, t) && !super::sunset_parity::fake(t.id)) {
+-        let d = p.position.distance_squared(target.position);
++    for target in game.entities.mobs.iter().filter(|t| util::player_enemy(game, t) && !super::sunset_parity::fake(t.core.id)) {
++        let d = p.position.distance_squared(target.core.position);
+         if best.is_none_or(|(_, near)| d < near) && off_view(game, look_at(eye, eye_of(target))) <= max {
+@@ -298,3 +298,3 @@ fn silent_target(game: &ClientGame<'_>, m: &Module) -> Option<(u32, (f32, f32))>
+     let look = look_at(eye, eye_of(target));
+-    (wrap(look.0 - game.yaw).abs() <= max).then_some((target.id, look))
++    (wrap(look.0 - game.yaw).abs() <= max).then_some((target.core.id, look))
+ }
+@@ -755,3 +755,3 @@ pub(super) fn before_click(game: &mut ClientGame<'_>) {
+     };
+-    let id = game.entities.mobs[index].id;
++    let id = game.entities.mobs[index].core.id;
+     if game.selected == mace || !game.before_block(distance) || fall <= m.n("Min fall") || melee::axe_at_shield(game, id) {
+--- a/src/game/backtrack.rs
++++ b/src/game/backtrack.rs
+@@ -72,6 +72,6 @@ pub(super) fn tick(game: &ClientGame<'_>, mods: &[Module]) {
+         let id = hit_target(game)?;
+-        let mob = game.entities.mobs.iter().find(|t| t.id == id && super::sunset_util::player_enemy(game, t))?;
+-        let at = [mob.position.x, mob.position.y, mob.position.z];
++        let mob = game.entities.mobs.iter().find(|t| t.core.id == id && super::sunset_util::player_enemy(game, t))?;
++        let at = [mob.core.position.x, mob.core.position.y, mob.core.position.z];
+         let d = super::sunset_util::dist(super::sunset_util::player_pos(game)?, at);
+-        (d >= m.n("Min range") && d <= m.n("Max range")).then_some((m, mob.id, at))
++        (d >= m.n("Min range") && d <= m.n("Max range")).then_some((m, mob.core.id, at))
+     });
+--- a/src/game/baritone.rs
++++ b/src/game/baritone.rs
+@@ -188,3 +188,3 @@ pub(super) fn maintain(game: &mut ClientGame<'_>) {
+             (owner::MOVE_KEYS.iter().any(|k| held.0.contains(k)) || !held.1.is_empty() || actions::slot_changed(game)
+-                || (game.yaw, game.pitch) != view || game.selected != selected || game.hotbar_presses.iter().any(|q| q.count() > 0))
++                || (game.yaw, game.pitch) != view || game.selected != selected || (1..=9).any(|n| game.pending_mapping_clicks(&format!("key.hotbar.{n}")) > 0))
+                 .then_some(StopReason::InputOverride)
+--- a/src/game/baritone_actions.rs
++++ b/src/game/baritone_actions.rs
+@@ -64,22 +64,10 @@ fn sprint_state(game: &mut ClientGame<'_>, wanted: bool) -> Result<(), String> {
+ 
+-// A mapped engine hold must not become a native toggle. Keep the native KeyState separate from the mapped
+-// attack/use flag, so a physical toggle press can take over and a screen cannot remember our synthetic hold.
++// Baritone's press and release. The adapter keeps the player's own hold of the mapping apart from it.
+ fn button(game: &mut ClientGame<'_>, i: usize, down: bool) {
+-    if !down {
+-        if super::agent::sunset_goto::foreign_input(game).1[i] { return; }
+-        let native = super::sunset::mapped_input(&game.client.settings.keys, &game.client.physical_keys, &game.client.physical_buttons, [None; 4]);
+-        if native.1.contains(&if i == 0 { MouseButton::Left } else { MouseButton::Right })
+-            || game.toggles.is_down(i + 2) { return; }
+-    }
+-    let options = [game.client.settings.toggle_attack, game.client.settings.toggle_use];
+-    let native = game.toggles.0[i + 2].clone();
+-    game.client.settings.toggle_attack = false;
+-    game.client.settings.toggle_use = false;
+-    let _ = game.mouse_mapping(if i == 0 { MouseButton::Left } else { MouseButton::Right }, down, Source::Agent);
+-    game.client.settings.toggle_attack = options[0];
+-    game.client.settings.toggle_use = options[1];
+-    game.toggles.0[i + 2] = native;
+-    // Sleeping can make play_mouse return before updating its mapping; cancellation still releases our flag.
+-    if !down && !game.input_holds(if i == 0 { "key.attack" } else { "key.use" }) {
+-        if i == 0 { game.set_attack_down(false); } else { game.set_use_down(false); }
++    if down {
++        crate::game::sunset_starling::hold(game, i);
++    } else if super::agent::sunset_goto::foreign_input(game).1[i] {
++        crate::game::sunset_starling::leave(i);
++    } else {
++        crate::game::sunset_starling::let_go(game, i);
+     }
+--- a/src/game/baritone_draw.rs
++++ b/src/game/baritone_draw.rs
+@@ -63,3 +63,3 @@ fn block(
+     };
+-    if let Some(shape) = game.context_outline(pos, state, true, &game.client.be_anims) { return draw(out, shape); }
++    if let Some(shape) = game.context_outline(pos, state, true, &game.client.be_anims.shulkers) { return draw(out, shape); }
+     let fact = game.res.facts().get(state);
+@@ -67,3 +67,3 @@ fn block(
+     let offset = if fact.outline_offset {
+-        game.pack.context.tables.offset(state, pos[0], pos[2]).unwrap_or([0.0; 3])
++        game.client.client_pack.context.mesh.tables.offset(state, pos[0], pos[2]).unwrap_or([0.0; 3])
+     } else { [0.0; 3] };
+--- a/src/game/baritone_remote.rs
++++ b/src/game/baritone_remote.rs
+@@ -59,4 +59,3 @@ impl SunsetBaritone for ClientGame<'_> {
+     fn sunset_baritone_click_counts(&self) -> [u32; 3] {
+-        self.remote.as_ref().map_or([self.attack_clicks.count(), self.use_clicks.count(), 0], |r|
+-            crate::game::sunset_owned_clicks::counts(&r.input))
++        crate::game::sunset_owned_clicks::counts(self)
+     }
+@@ -64,8 +63,3 @@ impl SunsetBaritone for ClientGame<'_> {
+     fn sunset_baritone_cancel_clicks(&mut self, clicks: [u32; 3]) {
+-        if let Some(r) = self.remote.as_mut() {
+-            crate::game::sunset_owned_clicks::cancel(&mut r.input, clicks);
+-        } else {
+-            crate::game::sunset_owned_clicks::trim(&mut self.attack_clicks, clicks[0]);
+-            crate::game::sunset_owned_clicks::trim(&mut self.use_clicks, clicks[1]);
+-        }
++        crate::game::sunset_owned_clicks::cancel(self, clicks);
+     }
+@@ -77,3 +71,3 @@ impl SunsetBaritone for ClientGame<'_> {
+         let effective = self.world.block(pos[0], pos[1], pos[2]).0;
+-        let predicted = self.remote.as_ref().and_then(|r| r.predictions.get(&pos))
++        let predicted = self.client.remote.as_ref().and_then(|r| r.predictions.get(&pos))
+             .map(|p| (p.sequence, p.state.0 as u32));
+--- a/src/game/base_finder.rs
++++ b/src/game/base_finder.rs
+@@ -1149,6 +1149,6 @@ fn drops(game: &ClientGame<'_>) -> HashMap<(i32, i32), (f32, [i32; 3])> {
+     for d in game.entities.dropped.iter().filter(|d| short(&d.stack.item) != "egg") {
+-        add([d.position.x, d.position.y, d.position.z], 1.0);
++        add([d.core.position.x, d.core.position.y, d.core.position.z], 1.0);
+     }
+     for o in game.entities.orbs.iter() {
+-        add([o.position.x, o.position.y, o.position.z], 0.5);
++        add([o.core.position.x, o.core.position.y, o.core.position.z], 0.5);
+     }
+@@ -1170,4 +1170,4 @@ fn deep_entities(game: &ClientGame<'_>, below: f64) -> Vec<((i32, i32), &'static
+     let me = super::sunset::own_id(game);
+-    for mob in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && Some(x.id) != me) {
+-        let at = [mob.position.x, mob.position.y, mob.position.z];
++    for mob in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && Some(x.core.id) != me) {
++        let at = [mob.core.position.x, mob.core.position.y, mob.core.position.z];
+         match short(&mob.kind.id) {
+@@ -1209,5 +1209,5 @@ fn entity_signs(game: &ClientGame<'_>, m: &Module) -> Vec<Found> {
+         for p in &game.entities.projectiles {
+-            let v = p.velocity;
++            let v = p.core.velocity;
+             if p.kind == sunrise_client_lib::projectiles::ProjectileKind::EnderPearl && (v.x * v.x + v.y * v.y + v.z * v.z) < 0.01 {
+-                add("a resting ender pearl", [p.position.x, p.position.y, p.position.z]);
++                add("a resting ender pearl", [p.core.position.x, p.core.position.y, p.core.position.z]);
+             }
+@@ -1216,3 +1216,3 @@ fn entity_signs(game: &ClientGame<'_>, m: &Module) -> Vec<Found> {
+     if m.b("Boats") {
+-        for b in game.entities.boats.iter().filter(|b| Some(b.id) != game.riding) {
++        for b in game.entities.boats.iter().filter(|b| Some(b.core.id) != game.riding) {
+             let bb = b.bounds();
+@@ -1225,4 +1225,4 @@ fn entity_signs(game: &ClientGame<'_>, m: &Module) -> Vec<Found> {
+     let mut crowds: Vec<((i32, i32), u32, [f64; 3])> = Vec::new();
+-    for mob in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && Some(x.id) != me) {
+-        let at = [mob.position.x, mob.position.y, mob.position.z];
++    for mob in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && Some(x.core.id) != me) {
++        let at = [mob.core.position.x, mob.core.position.y, mob.core.position.z];
+         let kind = short(&mob.kind.id);
+--- a/src/game/block_overlay.rs
++++ b/src/game/block_overlay.rs
+@@ -69,3 +69,3 @@ pub(super) fn overlay(game: &ClientGame<'_>, cam: &Camera, mods: &[Module], out:
+     // bounds as the host. Draw these directly, without outline_boxes()'s Vec.
+-    if let Some(shape) = game.context_outline(hit.pos, state, true, &game.client.be_anims) {
++    if let Some(shape) = game.context_outline(hit.pos, state, true, &game.client.be_anims.shulkers) {
+         let b = translated(shape, position);
+@@ -85,3 +85,3 @@ pub(super) fn overlay(game: &ClientGame<'_>, cam: &Camera, mods: &[Module], out:
+     let offset = if fact.outline_offset {
+-        game.pack.context.tables.offset(state, hit.pos[0], hit.pos[2]).unwrap_or([0.0; 3])
++        game.client.client_pack.context.mesh.tables.offset(state, hit.pos[0], hit.pos[2]).unwrap_or([0.0; 3])
+     } else {
+--- a/src/game/cart.rs
++++ b/src/game/cart.rs
+@@ -383,3 +383,3 @@ fn cart_centre(c: &sunrise_gameplay_common::game::minecarts::Minecart) -> [f64;
+ fn tnt_carts<'a>(game: &'a ClientGame<'_>) -> impl Iterator<Item = &'a sunrise_gameplay_common::game::minecarts::Minecart> {
+-    game.entities.carts.iter().filter(|c| c.kind == CartKind::Tnt && Some(c.id) != game.riding)
++    game.entities.carts.iter().filter(|c| c.kind == CartKind::Tnt && Some(c.core.id) != game.riding)
+ }
+@@ -395,3 +395,3 @@ fn cart_in(game: &ClientGame<'_>, p: [i32; 3]) -> bool {
+ fn own_cart(c: &sunrise_gameplay_common::game::minecarts::Minecart) -> bool {
+-    let at = [c.position.x, c.position.y, c.position.z];
++    let at = [c.core.position.x, c.core.position.y, c.core.position.z];
+     st(|s| s.own.iter().any(|(p, _)| util::dist(*p, at) <= OWN_RANGE))
+@@ -1296,3 +1296,3 @@ fn auto_hit(game: &mut ClientGame<'_>, m: &Module) -> bool {
+         .filter_map(|c| {
+-            let at = [c.position.x, c.position.y, c.position.z];
++            let at = [c.core.position.x, c.core.position.y, c.core.position.z];
+             let d = util::dist(eye, at);
+@@ -1404,4 +1404,4 @@ fn pearl_job(game: &mut ClientGame<'_>, m: &Module) -> Option<Job> {
+         .iter()
+-        .filter(|p| p.kind == sunrise_client_lib::projectiles::ProjectileKind::EnderPearl && p.id != 0 && !p.stuck)
+-        .map(|p| (p.id, [p.position.x, p.position.y, p.position.z]))
++        .filter(|p| p.kind == sunrise_client_lib::projectiles::ProjectileKind::EnderPearl && p.core.id != 0 && !p.stuck)
++        .map(|p| (p.core.id, [p.core.position.x, p.core.position.y, p.core.position.z]))
+         .collect();
+@@ -1549,3 +1549,3 @@ fn cover(game: &mut ClientGame<'_>, m: &Module) -> bool {
+     let carts: Vec<(u32, [f64; 3], [f64; 3], f64)> = tnt_carts(game)
+-        .filter(|c| util::dist(feet, [c.position.x, c.position.y, c.position.z]) <= range)
++        .filter(|c| util::dist(feet, [c.core.position.x, c.core.position.y, c.core.position.z]) <= range)
+         .filter(|c| match protect {
+@@ -1555,9 +1555,9 @@ fn cover(game: &mut ClientGame<'_>, m: &Module) -> bool {
+         })
+-        .filter(|c| st(|s| s.covered.iter().find(|(id, _)| *id == c.id).map_or(0, |e| e.1)) < max_blocks)
++        .filter(|c| st(|s| s.covered.iter().find(|(id, _)| *id == c.core.id).map_or(0, |e| e.1)) < max_blocks)
+         .map(|c| {
+-            let speed = (c.position.x - c.previous.x).hypot(c.position.z - c.previous.z);
++            let speed = (c.core.position.x - c.previous.x).hypot(c.core.position.z - c.previous.z);
+             (
+-                c.id,
+-                [c.position.x, c.position.y, c.position.z],
+-                [c.position.x.floor(), c.position.y.floor(), c.position.z.floor()],
++                c.core.id,
++                [c.core.position.x, c.core.position.y, c.core.position.z],
++                [c.core.position.x.floor(), c.core.position.y.floor(), c.core.position.z.floor()],
+                 speed,
+@@ -1578,3 +1578,3 @@ fn cover(game: &mut ClientGame<'_>, m: &Module) -> bool {
+         s.threatened = !threats.is_empty();
+-        let live: Vec<u32> = game.entities.carts.iter().map(|c| c.id).collect();
++        let live: Vec<u32> = game.entities.carts.iter().map(|c| c.core.id).collect();
+         s.covered.retain(|(id, _)| live.contains(id));
+@@ -1674,3 +1674,3 @@ fn legit_spot(game: &ClientGame<'_>) -> Option<[i32; 3]> {
+ fn aura_cart<'a>(game: &'a ClientGame<'_>, id: u32, eye: [f64; 3]) -> Option<&'a sunrise_gameplay_common::game::minecarts::Minecart> {
+-    tnt_carts(game).find(|c| c.id == id).filter(|c| !own_cart(c) && util::dist(eye, cart_centre(c)) <= AURA_SCAN)
++    tnt_carts(game).find(|c| c.core.id == id).filter(|c| !own_cart(c) && util::dist(eye, cart_centre(c)) <= AURA_SCAN)
+ }
+@@ -1712,3 +1712,3 @@ fn aura(game: &mut ClientGame<'_>, m: &Module) {
+                 let angle = (0..3).map(|i| view[i] * to[i]).sum::<f64>().clamp(-1.0, 1.0).acos().to_degrees();
+-                (d <= AURA_SCAN && (half >= 180.0 || angle <= half)).then_some((d, c.id))
++                (d <= AURA_SCAN && (half >= 180.0 || angle <= half)).then_some((d, c.core.id))
+             })
+--- a/src/game/chat_suggest.rs
++++ b/src/game/chat_suggest.rs
+@@ -171,3 +171,3 @@ fn use_current(game: &mut ClientGame<'_>) {
+         dispatcher: sunrise_client_lib::command::vanilla::game_dispatcher(),
+-        registries: &game.ui.registries,
++        registries: &game.common.ui.registries,
+     };
+--- a/src/game/click_fix.rs
++++ b/src/game/click_fix.rs
+@@ -86,3 +86,3 @@ fn sword_or_axe(game: &ClientGame<'_>) -> bool {
+ fn mob<'a>(game: &'a ClientGame<'_>, id: u32) -> Option<&'a Mob> {
+-    game.entities.mobs.iter().find(|m| m.id == id && m.alive() && !m.removed)
++    game.entities.mobs.iter().find(|m| m.core.id == id && m.alive() && !m.removed)
+ }
+@@ -115,3 +115,3 @@ pub(super) fn aim_click(game: &mut ClientGame<'_>) -> Option<bool> {
+     if game.mob_hit().is_some_and(|(index, distance, _)|
+-        game.before_block(distance) && super::sunset_antibot::blocked_for(game.entities.mobs[index].id, &m))
++        game.before_block(distance) && super::sunset_antibot::blocked_for(game.entities.mobs[index].core.id, &m))
+     { return Some(false); }
+@@ -134,3 +134,3 @@ pub(super) fn aim_click(game: &mut ClientGame<'_>) -> Option<bool> {
+             }
+-            let id = target.id;
++            let id = target.core.id;
+             let guard = sunset::attack_guard(id, sunset::AttackSource::HitFlick)?;
+@@ -174,3 +174,3 @@ pub(super) fn aim_click(game: &mut ClientGame<'_>) -> Option<bool> {
+                 .filter(|t| super::sunset_combat::click_eligible(game, &m, t, m.b("Silent players only")))
+-                .map(|t| (t.id, aim_point(eye, t, points)))
++                .map(|t| (t.core.id, aim_point(eye, t, points)))
+                 .filter(|(_, at)| util::dist(eye, *at) <= REACH && util::clear_line(game, *at, [i32::MIN; 3]))
+@@ -219,3 +219,3 @@ pub(super) fn hit_blocked(game: &ClientGame<'_>) -> bool {
+     }
+-    if m.b("Sword on shield") && held_is(game, "minecraft:swords") && super::sunset_melee::observed_shield(game, target.id) {
++    if m.b("Sword on shield") && held_is(game, "minecraft:swords") && super::sunset_melee::observed_shield(game, target.core.id) {
+         return true;
+@@ -225,5 +225,5 @@ pub(super) fn hit_blocked(game: &ClientGame<'_>) -> bool {
+     }
+-    let waiting = st(|s| s.held.is_some_and(|(token, at)| token.id == target.id && super::sunset_antibot::current(token) && at.elapsed() < HIT_FIX_WAIT));
++    let waiting = st(|s| s.held.is_some_and(|(token, at)| token.id == target.core.id && super::sunset_antibot::current(token) && at.elapsed() < HIT_FIX_WAIT));
+     if waiting || !takes_hit(&m, target) {
+-        let token = super::sunset_antibot::token(target.id);
++        let token = super::sunset_antibot::token(target.core.id);
+         st(|s| {
+@@ -260,3 +260,3 @@ pub(super) fn select_tick(game: &ClientGame<'_>) {
+                 h.sent = None;
+-            } else if game.entities.mobs.iter().any(|t| t.id == id && t.hurt_time > 0) {
++            } else if game.entities.mobs.iter().any(|t| t.core.id == id && t.hurt_time > 0) {
+                 h.delays.push(elapsed);
+@@ -310,3 +310,3 @@ pub(super) fn hit_select(game: &mut ClientGame<'_>) -> bool {
+     if m.n("Hit select chance (%)") < random(game) * 100.0 {
+-        return pass(target.map(|t| t.id));
++        return pass(target.map(|t| t.core.id));
+     }
+@@ -327,3 +327,3 @@ pub(super) fn hit_select(game: &mut ClientGame<'_>) -> bool {
+         if m.p("Hit select favours") == "KB reduction" {
+-            return pass(target.map(|t| t.id));
++            return pass(target.map(|t| t.core.id));
+         }
+@@ -332,3 +332,3 @@ pub(super) fn hit_select(game: &mut ClientGame<'_>) -> bool {
+         } else if !on_ground {
+-            return pass(target.map(|t| t.id));
++            return pass(target.map(|t| t.core.id));
+         }
+@@ -338,5 +338,5 @@ pub(super) fn hit_select(game: &mut ClientGame<'_>) -> bool {
+     };
+-    let toward = (t.position.x - me[0] < 0.0) == (motion[0] < 0.0) && (t.position.z - me[1] < 0.0) == (motion[2] < 0.0);
++    let toward = (t.core.position.x - me[0] < 0.0) == (motion[0] < 0.0) && (t.core.position.z - me[1] < 0.0) == (motion[2] < 0.0);
+     if !toward {
+-        return pass(Some(t.id));
++        return pass(Some(t.core.id));
+     }
+@@ -351,6 +351,6 @@ pub(super) fn hit_select(game: &mut ClientGame<'_>) -> bool {
+             st(|s| s.select.pending = true);
+-            return pass(Some(t.id));
++            return pass(Some(t.core.id));
+         }
+         if t.hurt_time > expected && t.hurt_time <= expected + 1 {
+-            return pass(Some(t.id));
++            return pass(Some(t.core.id));
+         }
+@@ -363,3 +363,3 @@ pub(super) fn hit_select(game: &mut ClientGame<'_>) -> bool {
+ fn takes_hit(m: &Module, target: &Mob) -> bool {
+-    !(m.b("Hit fix hurt time") && target.hurt_time > 0) && !(m.b("Hit fix on ground") && !target.on_ground)
++    !(m.b("Hit fix hurt time") && target.hurt_time > 0) && !(m.b("Hit fix on ground") && !target.ground.on_ground)
+ }
+@@ -372,3 +372,3 @@ pub(super) fn miss_blocked(game: &ClientGame<'_>) -> bool {
+     };
+-    if !live(game) || !sword_or_axe(game) || game.mob_hit().is_some() || game.pick().is_some() || game.redirectable_hit().is_some() || game.remote_object_hit(true).is_some() {
++    if !live(game) || !sword_or_axe(game) || game.mob_hit().is_some() || game.pick().is_some() || game.redirectable_hit().is_some() || game.remote_object_hit().is_some() {
+         return false;
+@@ -379,3 +379,3 @@ pub(super) fn miss_blocked(game: &ClientGame<'_>) -> bool {
+         };
+-        if !game.entities.mobs.iter().any(|t| util::player_enemy(game, t) && util::dist(me, [t.position.x, t.position.y, t.position.z]) <= range) {
++        if !game.entities.mobs.iter().any(|t| util::player_enemy(game, t) && util::dist(me, [t.core.position.x, t.core.position.y, t.core.position.z]) <= range) {
+             return false;
+@@ -475,3 +475,3 @@ pub(super) fn ghost_place(game: &ClientGame<'_>) -> Option<sunrise_client_lib::f
+     let mob = &game.entities.mobs[i];
+-    let friend = mob.kind.id == "minecraft:player" && sunset::is_friend(&with(|s| s.friends.clone()), &game.remote_player_names(), mob.id);
++    let friend = mob.kind.id == "minecraft:player" && sunset::is_friend(&with(|s| s.friends.clone()), &game.remote_player_names(), mob.core.id);
+     (mob.kind.id != "minecraft:armor_stand" && !mob.removed && !friend && game.pick().is_some()).then_some(hand)
+--- a/src/game/combat.rs
++++ b/src/game/combat.rs
+@@ -524,3 +524,3 @@ fn auto_web(game: &mut ClientGame<'_>, m: &Module) {
+         // A web where they will land, at most Max webs per fall; a fall ends on the ground or with a new target.
+-        let landed = game.entities.mobs.iter().find(|x| x.id == t.id).is_none_or(|x| x.on_ground);
++        let landed = game.entities.mobs.iter().find(|x| x.core.id == t.id).is_none_or(|x| x.ground.on_ground);
+         let placed = cs(|c| match c.web_fall {
+@@ -819,3 +819,3 @@ fn drawn_box(mob: &Mob, alpha: f64, inset: f64) -> Box3 {
+     let (lo, hi) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+-    let (prev, now) = ([mob.previous.x, mob.previous.y, mob.previous.z], [mob.position.x, mob.position.y, mob.position.z]);
++    let (prev, now) = ([mob.previous.x, mob.previous.y, mob.previous.z], [mob.core.position.x, mob.core.position.y, mob.core.position.z]);
+     let mut out = [[0.0; 3]; 2];
+@@ -901,3 +901,3 @@ fn invisible_to_you(game: &ClientGame<'_>, e: &Mob) -> bool {
+     let own = game.score.board.players_team(&game.options.player_name());
+-    e.invisible && !(sunrise_client_lib::scoreboard::teams_allied(own, game.mob_team(e.id)) && own.is_some_and(|t| t.see_friendly_invisibles))
++    e.invisible && !(sunrise_client_lib::scoreboard::teams_allied(own, game.mob_team(e.core.id)) && own.is_some_and(|t| t.see_friendly_invisibles))
+ }
+@@ -937,3 +937,3 @@ impl<'a> Aim<'a, '_> {
+         wanted
+-            && Some(e.id) != self.own
++            && Some(e.core.id) != self.own
+             && combat_eligible(self.game, self.m, e)
+@@ -1015,3 +1015,3 @@ fn aim_turn(game: &ClientGame<'_>, m: &Module, dt: f64) -> [f64; 2] {
+         .filter(|token| super::sunset_antibot::current(*token))
+-        .and_then(|token| game.entities.mobs.iter().find(|e| e.id == token.id))
++        .and_then(|token| game.entities.mobs.iter().find(|e| e.core.id == token.id))
+         .filter(|e| aim.valid(e, cone / 2.0 * m.n("Keep target")));
+@@ -1040,3 +1040,3 @@ fn aim_turn(game: &ClientGame<'_>, m: &Module, dt: f64) -> [f64; 2] {
+     let within = m.n("Track within (degrees)");
+-    let identity = super::sunset_antibot::token(target.id);
++    let identity = super::sunset_antibot::token(target.core.id);
+     if previous.is_some() && previous == identity && gap < within && !away {
+@@ -1330,3 +1330,3 @@ fn simple_turn(game: &ClientGame<'_>, m: &Module, dt: f64) -> [f64; 2] {
+     let valid = |e: &Mob| {
+-        let at = [e.position.x, e.position.y, e.position.z];
++        let at = [e.core.position.x, e.core.position.y, e.core.position.z];
+         let point = closest_point(&aim.boxed(e), eye, aim.look);
+@@ -1340,4 +1340,4 @@ fn simple_turn(game: &ClientGame<'_>, m: &Module, dt: f64) -> [f64; 2] {
+             .filter(|e| valid(e))
+-            .min_by_key(|e| yaw_off(tick_feet, look.0, [e.position.x, e.position.y, e.position.z]).0 as i32)
+-            .and_then(|e| super::sunset_antibot::token(e.id))
++            .min_by_key(|e| yaw_off(tick_feet, look.0, [e.core.position.x, e.core.position.y, e.core.position.z]).0 as i32)
++            .and_then(|e| super::sunset_antibot::token(e.core.id))
+     };
+@@ -1350,3 +1350,3 @@ fn simple_turn(game: &ClientGame<'_>, m: &Module, dt: f64) -> [f64; 2] {
+         !super::sunset_antibot::current(token)
+-            || !game.entities.mobs.iter().any(|e| e.id == token.id && valid(e)))
++            || !game.entities.mobs.iter().any(|e| e.core.id == token.id && valid(e)))
+     { s.forget(); }
+@@ -1369,3 +1369,3 @@ fn simple_turn(game: &ClientGame<'_>, m: &Module, dt: f64) -> [f64; 2] {
+         }
+-        let Some(e) = s.target.and_then(|token| game.entities.mobs.iter().find(|e| e.id == token.id)) else {
++        let Some(e) = s.target.and_then(|token| game.entities.mobs.iter().find(|e| e.core.id == token.id)) else {
+             s.reset_turn();
+@@ -1382,4 +1382,4 @@ fn simple_turn(game: &ClientGame<'_>, m: &Module, dt: f64) -> [f64; 2] {
+         }
+-        let at = [lerp(e.previous.x, e.position.x), lerp(e.previous.y, e.position.y), lerp(e.previous.z, e.position.z)];
+-        s.step(m, feet, look, strafe, at, [e.position.x, e.position.y, e.position.z]);
++        let at = [lerp(e.previous.x, e.core.position.x), lerp(e.previous.y, e.core.position.y), lerp(e.previous.z, e.core.position.z)];
++        s.step(m, feet, look, strafe, at, [e.core.position.x, e.core.position.y, e.core.position.z]);
+     }
+--- a/src/game/combat_inventory.rs
++++ b/src/game/combat_inventory.rs
+@@ -801,3 +801,3 @@ pub(super) fn pre_tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+         }
+-        (game.attack_down(), game.use_down()) = (false, false);
++        for i in 0..2 { crate::game::sunset_starling::suspend(game, i); }
+         state(|s| s.totem.took = true);
+@@ -819,3 +819,2 @@ pub(super) fn post_tick(game: &mut ClientGame<'_>) {
+ fn give_back(game: &mut ClientGame<'_>) {
+-    use winit::event::MouseButton;
+     for k in HELD_KEYS {
+@@ -825,4 +824,3 @@ fn give_back(game: &mut ClientGame<'_>) {
+     }
+-    game.attack_down() = game.client.physical_buttons.contains(&MouseButton::Left);
+-    game.use_down() = game.client.physical_buttons.contains(&MouseButton::Right);
++    for i in 0..2 { crate::game::sunset_starling::let_go(game, i); }
+ }
+--- a/src/game/combat_macros.rs
++++ b/src/game/combat_macros.rs
+@@ -588,4 +588,4 @@ fn cursor_entity(game: &ClientGame<'_>) -> Result<Option<CursorEntity>, ()> {
+             || !mob.alive()
+-            || Some(mob.id) == game.riding
+-            || crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.id) == Some(3)
++            || Some(mob.core.id) == game.riding
++            || crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.core.id) == Some(3)
+         {
+@@ -603,3 +603,3 @@ fn cursor_entity(game: &ClientGame<'_>) -> Result<Option<CursorEntity>, ()> {
+     for boat in &game.entities.boats {
+-        if Some(boat.id) != game.riding {
++        if Some(boat.core.id) != game.riding {
+             let (lo, hi) = corners(boat.bounds());
+@@ -609,3 +609,3 @@ fn cursor_entity(game: &ClientGame<'_>) -> Result<Option<CursorEntity>, ()> {
+     for cart in &game.entities.carts {
+-        if Some(cart.id) != game.riding {
++        if Some(cart.core.id) != game.riding {
+             let (lo, hi) = corners(cart.bounds());
+@@ -629,3 +629,3 @@ fn cursor_entity(game: &ClientGame<'_>) -> Result<Option<CursorEntity>, ()> {
+     for projectile in &game.entities.projectiles {
+-        if super::deflect::redirectable(projectile) {
++        if game.projectile_redirectable(projectile) {
+             let (lo, hi) = corners(projectile.aabb());
+@@ -635,3 +635,3 @@ fn cursor_entity(game: &ClientGame<'_>) -> Result<Option<CursorEntity>, ()> {
+     // Native dragon helper already accepts the caller's actual reach.
+-    let dragon = game.remote_dragon_part_hit_with_pick(eye, dir, entities, &mut crate::game::pick_accumulator::PickAccumulator::new(entities)).map(|(_, distance, _)| distance);
++    let dragon = game.dragon_distance(eye, dir, entities);
+     drop(offer);
+@@ -730,3 +730,3 @@ fn enemy_hurt(game: &ClientGame<'_>) -> bool {
+         .filter(|t| util::blast_enemy(game, t))
+-        .map(|t| (t.hurt_time, util::dist(me, [t.position.x, t.position.y, t.position.z])))
++        .map(|t| (t.hurt_time, util::dist(me, [t.core.position.x, t.core.position.y, t.core.position.z])))
+         .filter(|(_, d)| *d <= 10.0)
+--- a/src/game/combat_remote.rs
++++ b/src/game/combat_remote.rs
+@@ -32,3 +32,6 @@ pub(crate) fn input_screen(game: &crate::game::ClientGame<'_>) {
+     input_owner(game, |o| {
+-        if o.playing != Some(game.client.was_playing) { o.buttons = [None, None]; }
++        if o.playing != Some(game.client.was_playing) {
++            o.buttons = [None, None];
++            crate::game::sunset_starling::screen_changed();
++        }
+         o.playing = Some(game.client.was_playing);
+@@ -40,3 +43,3 @@ pub(crate) fn restore_buttons(game: &mut crate::game::ClientGame<'_>) {
+     for (i, saved) in buttons.into_iter().enumerate() {
+-        if let Some(saved) = saved { game.toggles.0[i + 2].is_down = saved.is_down; }
++        if let Some(saved) = saved { game.client.vanilla_mappings.toggle_state_mut(i + 2).is_down = saved.is_down; }
+     }
+@@ -47,4 +50,4 @@ pub(crate) fn cancel_input(game: &mut crate::game::ClientGame<'_>) {
+     let clicks = input_owner(game, |o| { o.buttons = [None, None]; std::mem::take(&mut o.clicks) });
+-    if let Some(remote) = game.client.remote.as_mut() {
+-        crate::game::sunset_owned_clicks::cancel(&mut remote.input, clicks);
++    if game.client.remote.is_some() {
++        crate::game::sunset_owned_clicks::cancel(game, clicks);
+     }
+@@ -57,4 +60,4 @@ pub(crate) fn native_mouse(game: &crate::game::ClientGame<'_>, button: winit::ev
+     let (i, toggle) = match button {
+-        winit::event::MouseButton::Left => (0, game.client.settings.toggle_attack),
+-        winit::event::MouseButton::Right => (1, game.client.settings.toggle_use),
++        winit::event::MouseButton::Left => (0, game.toggles_button(0)),
++        winit::event::MouseButton::Right => (1, game.toggles_button(1)),
+         _ => return,
+@@ -63,3 +66,3 @@ pub(crate) fn native_mouse(game: &crate::game::ClientGame<'_>, button: winit::ev
+         if crate::game::sunset_hands::rf_generated() {
+-            o.buttons[i].get_or_insert_with(|| game.toggles.0[i + 2].clone());
++            o.buttons[i].get_or_insert_with(|| game.client.vanilla_mappings.toggle_state(i + 2).clone());
+             if pressed && game.client.remote.is_some() && game.sleeping.is_none() && !crate::game::sunset::gui_open()
+@@ -69,2 +72,3 @@ pub(crate) fn native_mouse(game: &crate::game::ClientGame<'_>, button: winit::ev
+         if let Some(native) = o.buttons[i].as_mut() { native.set_down(pressed, toggle); }
++        crate::game::sunset_starling::native_button(i, pressed, toggle);
+     });
+@@ -75,4 +79,4 @@ pub(crate) fn mouse(game: &mut crate::game::ClientGame<'_>, button: winit::event
+     let i = match button { winit::event::MouseButton::Left => 0, winit::event::MouseButton::Right => 1, _ => return };
+-    input_owner(game, |o| { o.buttons[i].get_or_insert_with(|| game.toggles.0[i + 2].clone()); });
+-    let before = game.client.remote.as_ref().map(|r| crate::game::sunset_owned_clicks::counts(&r.input));
++    input_owner(game, |o| { o.buttons[i].get_or_insert_with(|| game.client.vanilla_mappings.toggle_state(i + 2).clone()); });
++    let before = game.client.remote.as_ref().map(|_| crate::game::sunset_owned_clicks::counts(game));
+     struct MouseScope(bool);
+@@ -84,3 +88,3 @@ pub(crate) fn mouse(game: &mut crate::game::ClientGame<'_>, button: winit::event
+     drop(scope);
+-    if let Some((before, after)) = before.zip(game.client.remote.as_ref().map(|r| crate::game::sunset_owned_clicks::counts(&r.input))) {
++    if let Some((before, after)) = before.zip(game.client.remote.as_ref().map(|_| crate::game::sunset_owned_clicks::counts(game))) {
+         input_owner(game, |o| { for j in 0..3 { o.clicks[j] = o.clicks[j].saturating_add(after[j].saturating_sub(before[j])); } });
+@@ -95,4 +99,3 @@ pub(crate) fn click_input_ready(game: &crate::game::ClientGame<'_>) -> bool {
+ pub(crate) fn pending_clicks(game: &mut crate::game::ClientGame<'_>) -> [bool; 2] {
+-    game.client.remote.as_mut().map_or([false; 2], |remote|
+-        crate::game::sunset_owned_clicks::pending_buttons(&mut remote.input))
++    game.client.remote.as_ref().map_or([false; 2], |_| crate::game::sunset_owned_clicks::pending_buttons(game))
+ }
+@@ -101,5 +104,4 @@ pub(crate) fn click(game: &mut crate::game::ClientGame<'_>, attack: bool) {
+     if !crate::game::sunset::running() { return; }
+-    if let Some(remote) = game.client.remote.as_mut() {
+-        remote.input.press(if attack { sunrise_client_lib::interaction_input::Button::Attack }
+-            else { sunrise_client_lib::interaction_input::Button::Use });
++    if game.client.remote.is_some() {
++        crate::game::sunset_owned_clicks::click(game, attack);
+         input_owner(game, |o| o.clicks[usize::from(!attack)] += 1);
+--- a/src/game/compat.rs
++++ b/src/game/compat.rs
+@@ -98,6 +98,4 @@ impl SunsetGame for ClientGame<'_> {
+     fn native_setting(&self, mod_id: &str, key: &str) -> Option<String> {
+-        if mod_id == super::sunset::ID {
+-            return super::sunset_profiles::kept(&self.native_data_dir(mod_id), key).or_else(|| self.setting(mod_id, key));
+-        }
+-        self.setting(mod_id, key)
++        // Starling's own settings are typed and declared; Sunset declares none, and another mod's are not its to read.
++        (mod_id == super::sunset::ID).then(|| super::sunset_profiles::kept(&self.native_data_dir(mod_id), key)).flatten()
+     }
+@@ -108,8 +106,6 @@ impl SunsetGame for ClientGame<'_> {
+             }
+-            return;
+         }
+-        self.set_setting(mod_id, key, value);
+     }
+     fn native_mod_key(&self, mod_id: &str, name: &str, default: &str) -> String {
+-        self.setting(mod_id, &format!("key.{name}")).unwrap_or_else(|| default.to_owned())
++        self.native_setting(mod_id, &format!("key.{name}")).unwrap_or_else(|| default.to_owned())
+     }
+@@ -119,7 +115,7 @@ impl SunsetGame for ClientGame<'_> {
+     fn sunset_text_width(&self, text: &str) -> f32 {
+-        crate::game::sunset_font::ensure(&self.gui.atlas.font);
++        crate::game::sunset_font::ensure(&self.client.gui.atlas.font);
+         if crate::game::sunset_font::enabled() {
+-            crate::game::sunset_font::width(&self.gui.atlas.font, text)
++            crate::game::sunset_font::width(&self.client.gui.atlas.font, text)
+         } else {
+-            sunrise_client_lib::hud::HudBatch::text_width(&self.gui.atlas, text)
++            sunrise_client_lib::hud::HudBatch::text_width(&self.client.gui.atlas, text)
+         }
+@@ -141,3 +137,3 @@ impl SunsetGame for ClientGame<'_> {
+     fn sunset_local_seed(&self) -> Option<i64> {
+-        self.remote.is_none().then_some(self.level.seed)
++        self.client.remote.is_none().then_some(self.level.seed)
+     }
+--- a/src/game/crystal_aura.rs
++++ b/src/game/crystal_aura.rs
+@@ -554,4 +554,4 @@ fn occupied(game: &ClientGame<'_>, cell: [i32; 3], height: f64) -> bool {
+         Some(c.id) != hit && overlaps(a, b, lo, hi)
+-    }) || game.entities.orbs.iter().any(|o| small(o.position.x, o.position.y, o.position.z))
+-        || game.entities.projectiles.iter().any(|p| small(p.position.x, p.position.y, p.position.z))
++    }) || game.entities.orbs.iter().any(|o| small(o.core.position.x, o.core.position.y, o.core.position.z))
++        || game.entities.projectiles.iter().any(|p| small(p.core.position.x, p.core.position.y, p.core.position.z))
+ }
+@@ -671,3 +671,3 @@ fn clear_to(game: &ClientGame<'_>, eye: [f64; 3], point: [f64; 3]) -> bool {
+         let (lo, hi) = bounds(m.bounds());
+-        !m.removed && Some(m.id) != own && m.alive() && blocks(lo, hi)
++        !m.removed && Some(m.core.id) != own && m.alive() && blocks(lo, hi)
+     }) && !game.entities.crystals.iter().any(|c| {
+@@ -1156,4 +1156,4 @@ fn begin(game: &mut ClientGame<'_>, m: &Module) {
+         let skipped = game.entities.mobs.iter().any(|mob| {
+-            mob.kind.id == "minecraft:player" && mob.alive() && !mob.removed && Some(mob.id) != own
+-                && near([mob.position.x, mob.position.y, mob.position.z]) && !util::blast_enemy(game, mob)
++            mob.kind.id == "minecraft:player" && mob.alive() && !mob.removed && Some(mob.core.id) != own
++                && near([mob.core.position.x, mob.core.position.y, mob.core.position.z]) && !util::blast_enemy(game, mob)
+         });
+@@ -1675,4 +1675,4 @@ pub(super) fn draw(
+             .target
+-            .and_then(|id| game.entities.mobs.iter().find(|mob| mob.id == id))
+-            .map(|mob| [mob.position.x.floor() as i32, mob.position.y.floor() as i32, mob.position.z.floor() as i32]);
++            .and_then(|id| game.entities.mobs.iter().find(|mob| mob.core.id == id))
++            .map(|mob| [mob.core.position.x.floor() as i32, mob.core.position.y.floor() as i32, mob.core.position.z.floor() as i32]);
+         (target, s.spot.map(|p| p.base), s.stage, s.candidates.iter().map(|c| up(c.base)).collect::<Vec<_>>())
+--- a/src/game/debug.rs
++++ b/src/game/debug.rs
+@@ -201,3 +201,2 @@ fn screen_name(game: &ClientGame<'_>) -> &'static str {
+         Sc::GameModeSwitcher => "game mode switcher",
+-        Sc::HudEditor => "HUD widget editor",
+         Sc::Paused => "pause menu",
+@@ -217,2 +216,3 @@ fn screen_name(game: &ClientGame<'_>) -> &'static str {
+         Sc::ConfirmLink => "confirm link",
++        Sc::DemoIntro => "demo notice",
+         Sc::DialogWarning => "dialog warning",
+--- a/src/game/drain.rs
++++ b/src/game/drain.rs
+@@ -109,7 +109,7 @@ fn enemy_near(game: &ClientGame<'_>) -> bool {
+         mob.kind.id == "minecraft:player"
+-            && Some(mob.id) != own
++            && Some(mob.core.id) != own
+             && mob.health > 0.0
+-            && !crate::game::client_side::remote_client::sunset_radar_players::spectator(game, mob.id)
+-            && !super::sunset::is_friend(&friends, &names, mob.id)
+-            && dist(me, [mob.position.x, mob.position.y, mob.position.z]) <= ENEMY_RANGE
++            && !crate::game::client_side::remote_client::sunset_radar_players::spectator(game, mob.core.id)
++            && !super::sunset::is_friend(&friends, &names, mob.core.id)
++            && dist(me, [mob.core.position.x, mob.core.position.y, mob.core.position.z]) <= ENEMY_RANGE
+     })
+--- a/src/game/duel.rs
++++ b/src/game/duel.rs
+@@ -231,4 +231,4 @@ pub(super) fn pre_input(game: &mut ClientGame<'_>) {
+             c.kind == ProjectileKind::WindCharge
+-                && (c.position.x - feet.x).hypot(c.position.z - feet.z) < 1.5
+-                && c.position.y + c.velocity.y <= feet.y + 0.1
++                && (c.core.position.x - feet.x).hypot(c.core.position.z - feet.z) < 1.5
++                && c.core.position.y + c.core.velocity.y <= feet.y + 0.1
+         }),
+@@ -341,5 +341,5 @@ fn catch_aim(game: &ClientGame<'_>, m: &Module) -> (f32, f32) {
+             .iter()
+-            .filter(|p| p.kind == ProjectileKind::EnderPearl && util::dist(eye, [p.position.x, p.position.y, p.position.z]) < 48.0)
+-            .max_by_key(|p| p.id)
+-            .map(|p| pearl_step([p.position.x, p.position.y, p.position.z], [p.velocity.x, p.velocity.y, p.velocity.z])),
++            .filter(|p| p.kind == ProjectileKind::EnderPearl && util::dist(eye, [p.core.position.x, p.core.position.y, p.core.position.z]) < 48.0)
++            .max_by_key(|p| p.core.id)
++            .map(|p| pearl_step([p.core.position.x, p.core.position.y, p.core.position.z], [p.core.velocity.x, p.core.velocity.y, p.core.velocity.z])),
+     };
+--- a/src/game/effects.rs
++++ b/src/game/effects.rs
+@@ -464,3 +464,3 @@ fn falloff(eye: [f64; 3], at: [f64; 3]) -> f32 {
+ fn mob_feet(game: &ClientGame<'_>, id: u32) -> Option<[f64; 3]> {
+-    game.entities.mobs.iter().find(|mob| mob.id == id).map(|mob| [mob.position.x, mob.position.y, mob.position.z])
++    game.entities.mobs.iter().find(|mob| mob.core.id == id).map(|mob| [mob.core.position.x, mob.core.position.y, mob.core.position.z])
+ }
+@@ -514,3 +514,3 @@ pub(super) fn sent(game: &ClientGame<'_>, packet: &S) {
+ fn crit_stars(game: &ClientGame<'_>, id: u32) {
+-    let Some(mob) = game.entities.mobs.iter().find(|mob| mob.id == id) else {
++    let Some(mob) = game.entities.mobs.iter().find(|mob| mob.core.id == id) else {
+         return;
+@@ -518,3 +518,3 @@ fn crit_stars(game: &ClientGame<'_>, id: u32) {
+     let b = mob.bounds();
+-    let at = [mob.position.x, mob.position.y + (b.max_position().y - b.min_position().y) * 0.6, mob.position.z];
++    let at = [mob.core.position.x, mob.core.position.y + (b.max_position().y - b.min_position().y) * 0.6, mob.core.position.z];
+     st(|fx| {
+@@ -594,3 +594,3 @@ pub(super) fn packet(game: &ClientGame<'_>, packet: &C) {
+     }
+-    let player = game.entities.mobs.iter().any(|mob| mob.id == id && mob.kind.id == "minecraft:player");
++    let player = game.entities.mobs.iter().any(|mob| mob.core.id == id && mob.kind.id == "minecraft:player");
+     if e.event == 30 && player {
+@@ -637,3 +637,3 @@ pub(super) fn tick(game: &ClientGame<'_>) {
+         fx.broken.retain(|&(_, until)| game.ticks < until);
+-        fx.pops.retain(|(id, _)| game.entities.mobs.iter().any(|mob| mob.id == *id && mob.alive()));
++        fx.pops.retain(|(id, _)| game.entities.mobs.iter().any(|mob| mob.core.id == *id && mob.alive()));
+     });
+@@ -655,4 +655,4 @@ pub(super) fn tick(game: &ClientGame<'_>) {
+             .iter()
+-            .filter(|mob| mob.kind.id == "minecraft:player" && Some(mob.id) != me && mob.alive() && !mob.removed)
+-            .map(|mob| (mob.id, [mob.position.x, mob.position.y, mob.position.z], mob.on_ground, mob.yaw)),
++            .filter(|mob| mob.kind.id == "minecraft:player" && Some(mob.core.id) != me && mob.alive() && !mob.removed)
++            .map(|mob| (mob.core.id, [mob.core.position.x, mob.core.position.y, mob.core.position.z], mob.ground.on_ground, mob.yaw)),
+     );
+@@ -1000,5 +1000,5 @@ pub(super) fn draw(game: &ClientGame<'_>, cam: &Camera, mods: &[Module], out: &m
+             && since.elapsed().as_secs_f32() < m.n("Aura time (s)") as f32
+-            && let Some(mob) = game.entities.mobs.iter().find(|mob| mob.id == id && mob.alive() && !mob.removed)
++            && let Some(mob) = game.entities.mobs.iter().find(|mob| mob.core.id == id && mob.alive() && !mob.removed)
+         {
+-            let feet = [mob.position.x, mob.position.y, mob.position.z];
++            let feet = [mob.core.position.x, mob.core.position.y, mob.core.position.z];
+             let b = mob.bounds();
+--- a/src/game/elytra_target.rs
++++ b/src/game/elytra_target.rs
+@@ -94,3 +94,3 @@ fn pick(game: &ClientGame<'_>, m: &Module, eye: [f64; 3], held: Option<u32>) ->
+                 && dist(eye, steer::aim_point(t.lo, t.hi, false)) <= range
+-                && game.entities.mobs.iter().find(|mob| mob.id == t.id).is_some_and(|mob| super::sunset_aura::target_filters(game, &aura, mob, t))
++                && game.entities.mobs.iter().find(|mob| mob.core.id == t.id).is_some_and(|mob| super::sunset_aura::target_filters(game, &aura, mob, t))
+                 && super::sunset_aura::in_sight(game, t)
+@@ -157,3 +157,3 @@ pub(super) fn post_tick(game: &mut ClientGame<'_>) {
+     let at = crate::game::client_side::remote_client::sunset_combat_remote::entity_position(game, t.id).unwrap_or(t.pos);
+-    let target_gliding = game.entities.mobs.iter().any(|mob| mob.id == t.id && mob.extra.fall_flying);
++    let target_gliding = game.entities.mobs.iter().any(|mob| mob.core.id == t.id && mob.extra.fall_flying);
+     let ahead = steer::Ahead {
+--- a/src/game/esp2d.rs
++++ b/src/game/esp2d.rs
+@@ -90,3 +90,3 @@ pub(super) fn shield_colour(game: &ClientGame<'_>, two: &TwoD, mob: &Mob) -> Opt
+     let raised = mob.extra.sunset_blocking();
+-    let out = super::sunset_effects::shield_broken(game, mob.id);
++    let out = super::sunset_effects::shield_broken(game, mob.core.id);
+     match mode {
+--- a/src/game/explosive_damage.rs
++++ b/src/game/explosive_damage.rs
+@@ -361,4 +361,5 @@ fn reduced(mut defenses: Defenses<'_>, damage: f32) -> Option<f64> {
+     let armored = damage_reduction::after_armor(&mut defenses, damage).ok()?;
+-    let result = damage_reduction::after_magic(&mut defenses, armored).ok()?;
+-    (result.damage.is_finite() && result.damage >= 0.0).then_some(f64::from(result.damage))
++    let mut container = sunrise_world::living_damage::DamageContainer::new(damage);
++    let result = damage_reduction::after_magic(&mut defenses, &mut container, armored).ok()?;
++    (result.is_finite() && result >= 0.0).then_some(f64::from(result))
+ }
+@@ -433,3 +434,3 @@ fn target_blocked(game: &ClientGame<'_>, target: &Target, blast: Blast, scaled:
+     }
+-    let mob = game.entities.mobs.iter().find(|m| m.id == target.id)?;
++    let mob = game.entities.mobs.iter().find(|m| m.core.id == target.id)?;
+     let yaw = f64::from(mob.head_yaw).to_radians();
+@@ -465,3 +466,3 @@ pub(super) fn target_hurt_raw_at(
+ ) -> Option<TargetHurtRaw> {
+-    game.entities.mobs.iter().find(|m| m.id == target.id && !m.removed && m.alive())?;
++    game.entities.mobs.iter().find(|m| m.core.id == target.id && !m.removed && m.alive())?;
+     let raw = raw(game, target.pos, target.lo, target.hi, blast, budget)?;
+@@ -478,3 +479,3 @@ pub(super) fn reduce_target_hurt_raw(game: &ClientGame<'_>, target: &Target, sam
+     }
+-    let mob = game.entities.mobs.iter().find(|m| m.id == target.id && !m.removed && m.alive())?;
++    let mob = game.entities.mobs.iter().find(|m| m.core.id == target.id && !m.removed && m.alive())?;
+     let (armor, toughness) = game.sunset_worn_armor(mob);
+--- a/src/game/explosive_tactics.rs
++++ b/src/game/explosive_tactics.rs
+@@ -83,3 +83,3 @@ pub(super) fn players(game: &ClientGame<'_>) -> Option<(Vec<Target>, Vec<Target>
+     for mob in &game.entities.mobs {
+-        if mob.kind.id != "minecraft:player" || mob.removed || !mob.alive() || mob.id == own {
++        if mob.kind.id != "minecraft:player" || mob.removed || !mob.alive() || mob.core.id == own {
+             continue;
+@@ -91,3 +91,3 @@ pub(super) fn players(game: &ClientGame<'_>) -> Option<(Vec<Target>, Vec<Target>
+         let friend =
+-            game.remote_player_name(mob.id).is_some_and(|name| names.iter().any(|f| f.eq_ignore_ascii_case(name)));
++            game.remote_player_name(mob.core.id).is_some_and(|name| names.iter().any(|f| f.eq_ignore_ascii_case(name)));
+         if friend {
+--- a/src/game/extras.rs
++++ b/src/game/extras.rs
+@@ -18,4 +18,2 @@ use winit::keyboard::KeyCode;
+ 
+-// A key past any real one.
+-const LAST: usize = 1 << 40;
+ const CLICKS_PER_TICK: usize = 4;
+@@ -161,110 +159,3 @@ fn queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
+ 
+-// Horizon's sort of `slots` (its sort key; the buttons are Client Sort's own), done Client Sort's way. True when it
+-// took it.
+-pub(super) fn sort(game: &mut ClientGame<'_>, slots: &[usize]) -> bool {
+-    if !on() || !game.native_on(super::sunset::ID) {
+-        return false;
+-    }
+-    let hotbar: Vec<usize> = (0..9).collect();
+-    let slots = if game.inventory_target().0.is_some_and(|s| s < 9) { &hotbar } else { slots };
+-    operate(game, 0, slots);
+-    true
+-}
+-
+-// One of the buttons' operations on the part `slots`: 0 sort, 1 fill stacks, 2 restock. Queued after any still going.
+-pub(super) fn operate(game: &mut ClientGame<'_>, op: usize, slots: &[usize]) {
+-    if game.carried.is_some() {
+-        return;
+-    }
+-    // Slots Loadouts locks take no part.
+-    let slots: Vec<usize> = slots.iter().copied().filter(|&s| !super::sunset_loadouts::locked(s)).collect();
+-    let slots = &slots[..];
+-    let clicks: VecDeque<(usize, bool)> = match op {
+-        0 => sort_clicks(game, slots).into_iter().map(|s| (s, false)).collect(),
+-        1 => fill_clicks(game, slots).into(),
+-        _ => restock_clicks(game, slots).into(),
+-    };
+-    queue(|q| q.ops.push_back(clicks));
+-}
+-
+-// What faces this part: a container's slots face your inventory, your inventory faces the container (or, with none,
+-// the hotbar).
+-fn other_side(game: &ClientGame<'_>, slots: &[usize]) -> Vec<usize> {
+-    if slots.first().is_some_and(|&s| s >= 300) {
+-        return (0..36).filter(|&s| !super::sunset_loadouts::locked(s)).collect();
+-    }
+-    let container: Vec<usize> = game.slots().into_iter().filter(|s| (300..500).contains(s)).collect();
+-    if container.is_empty() { (0..9).collect() } else { container }
+-}
+-
+-// Left clicks that sort `slots`: creative order, Shift by count, Ctrl by name, Alt by id.
+-fn sort_clicks(game: &mut ClientGame<'_>, slots: &[usize]) -> Vec<usize> {
+-    let alt = game.client.physical_keys.contains(&KeyCode::AltLeft) || game.client.physical_keys.contains(&KeyCode::AltRight);
+-    let (ctrl, shift) = (game.has_control_down(), game.has_shift_down());
+-    let views: Vec<Option<ItemStack>> = slots.iter().map(|&s| game.slot_view(s)).collect();
+-    let totals = |item: &str| views.iter().flatten().filter(|s| &*s.item == item).map(|s| s.count as usize).sum::<usize>();
+-    let registry = &game.res.items().registry_order;
+-    let order = game.stock_sort_order();
+-    let rank = |s: &ItemStack| -> sunrise_client_lib::inv_sort::Rank {
+-        let name = s.custom_name().unwrap_or_else(|| game.pack.names.display_item(&s.item));
+-        let creative = sunrise_client_lib::creative::Creative::order_of(&order, s).unwrap_or(LAST);
+-        if alt {
+-            (registry.iter().position(|r| *r == s.item).unwrap_or(LAST), name)
+-        } else if ctrl {
+-            (0, name.to_lowercase())
+-        } else if shift {
+-            (LAST - totals(&s.item).min(LAST), format!("{creative:012}"))
+-        } else {
+-            (creative, name)
+-        }
+-    };
+-    let max = |s: &ItemStack| game.max_stack(s);
+-    sunrise_client_lib::inv_sort::plan(&views, &rank, &max).into_iter().map(|i| slots[i]).collect()
+-}
+-
+-// Fill Stacks: each stack here short of full takes the same item from the other side (pick it up, click the stack
+-// here, put back what is left), as the counts will be after each move.
+-fn fill_clicks(game: &mut ClientGame<'_>, slots: &[usize]) -> Vec<(usize, bool)> {
+-    let side = other_side(game, slots);
+-    let mut here: Vec<(usize, Option<ItemStack>)> = slots.iter().map(|&s| (s, game.slot_view(s))).collect();
+-    let mut there: Vec<(usize, Option<ItemStack>)> = side.iter().map(|&s| (s, game.slot_view(s))).collect();
+-    let mut clicks = Vec::new();
+-    for (to, stack) in &mut here {
+-        let Some(stack) = stack else {
+-            continue;
+-        };
+-        let max = game.max_stack(stack);
+-        for (from, source) in &mut there {
+-            if stack.count >= max {
+-                break;
+-            }
+-            let Some(src) = source.as_mut().filter(|v| v.same_item_same_components(stack)) else {
+-                continue;
+-            };
+-            let moved = src.count.min(max - stack.count);
+-            stack.count += moved;
+-            src.count -= moved;
+-            clicks.extend([(*from, false), (*to, false)]);
+-            if src.count > 0 {
+-                clicks.push((*from, false));
+-            } else {
+-                *source = None;
+-            }
+-        }
+-    }
+-    clicks
+-}
+-
+-// Restock: each stack here whose item the other side already has is quick-moved across.
+-fn restock_clicks(game: &mut ClientGame<'_>, slots: &[usize]) -> Vec<(usize, bool)> {
+-    let side = other_side(game, slots);
+-    let there: Vec<ItemStack> = side.iter().filter_map(|&s| game.slot_view(s)).collect();
+-    slots
+-        .iter()
+-        .filter(|&&s| game.slot_view(s).is_some_and(|v| there.iter().any(|t| t.same_item_same_components(&v))))
+-        .map(|&s| (s, true))
+-        .collect()
+-}
+-
+-// Each tick: Horizon's sort (its key) on while Client Sort is, and the next clicks of an operation; none once the
++// Each tick: Client Sort's Shift fill, and the next clicks of an operation; none once the
+ // screen they were for has closed.
+@@ -275,5 +166,2 @@ pub(super) fn tick(game: &mut ClientGame<'_>, mods: &[Module]) {
+     ON.store(on, Ordering::Relaxed);
+-    if on {
+-        game.client.settings.extras.sort = true;
+-    }
+     if game.client.screen != sunrise_gameplay_common::game::Screen::Inventory {
+@@ -312,3 +200,3 @@ fn click(game: &mut ClientGame<'_>, slot: usize, button: i32, input: Input) {
+     {
+-        game.container_changed(container);
++        game.side_container_changed(container);
+     }
+--- a/src/game/fishing_hook.rs
++++ b/src/game/fishing_hook.rs
+@@ -2,3 +2,3 @@
+ use crate::game::sunset_starling::prelude::*;
+-use super::State;
++use sunrise_gameplay_common::game::fishing_common::State;
+ use crate::game::ClientGame;
+--- a/src/game/font.rs
++++ b/src/game/font.rs
+@@ -52,2 +52,18 @@ fn tune(set: &mut sunrise_client_lib::font::FontSet, size: f32, gui_scale: f32,
+         if let sunrise_client_lib::font::Provider::TrueType(_, tt) = provider {
++            // Sets the game copied share their font: this one gets its own before it changes.
++            if std::sync::Arc::get_mut(tt).is_none() {
++                let Ok(font) = ::sunset_core::starling::ab_glyph::FontVec::try_from_vec(tt.font.font_data().to_vec()) else {
++                    continue;
++                };
++                *tt = std::sync::Arc::new(sunrise_client_lib::font::TrueType {
++                    font,
++                    ids: tt.ids.clone(),
++                    scale: tt.scale,
++                    oversample: tt.oversample,
++                    shift: tt.shift,
++                });
++            }
++            let Some(tt) = std::sync::Arc::get_mut(tt) else {
++                continue;
++            };
+             let units = tt.font.units_per_em().unwrap_or(1000.0);
+@@ -294,3 +310,3 @@ fn true_type(stem: &str) -> Option<sunrise_client_lib::font::FontSet> {
+     Some(sunrise_client_lib::font::FontSet {
+-        providers: vec![sunrise_client_lib::font::Provider::TrueType(sunrise_client_lib::font::Filter::default(), Box::new(tt))],
++        providers: vec![sunrise_client_lib::font::Provider::TrueType(sunrise_client_lib::font::Filter::default(), std::sync::Arc::new(tt))],
+         glyphs: Default::default(),
+@@ -376,3 +392,3 @@ pub fn ensure(font: &sunrise_client_lib::font::Font) {
+                     sunrise_client_lib::font::Filter::default(),
+-                    Box::new(tt),
++                    std::sync::Arc::new(tt),
+                 )],
+--- a/src/game/gear.rs
++++ b/src/game/gear.rs
+@@ -404,5 +404,5 @@ pub(super) fn tick(game: &mut ClientGame<'_>, mods: &[Module]) {
+         .iter()
+-        .filter(|x| is_player(x) && x.alive() && !x.removed && !own(game, x.id) && near([x.position.x, x.position.y, x.position.z]))
++        .filter(|x| is_player(x) && x.alive() && !x.removed && !own(game, x.core.id) && near([x.core.position.x, x.core.position.y, x.core.position.z]))
+         .filter_map(|x| {
+-            let name = game.remote_player_name(x.id)?.to_owned();
++            let name = game.remote_player_name(x.core.id)?.to_owned();
+             let (shown, count) = shown(x);
+@@ -413,3 +413,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, mods: &[Module]) {
+     let items: Vec<(u32, &ItemStack)> =
+-        game.entities.dropped.iter().filter(|d| near([d.position.x, d.position.y, d.position.z])).map(|d| (d.id, &d.stack)).collect();
++        game.entities.dropped.iter().filter(|d| near([d.core.position.x, d.core.position.y, d.core.position.z])).map(|d| (d.core.id, &d.stack)).collect();
+     gs(|g| {
+@@ -528,3 +528,3 @@ fn mob_gear(game: &mut ClientGame<'_>, m: &Module) {
+         .filter(|x| x.alive() && !x.removed && !is_player(x))
+-        .filter_map(|x| mob_find(m, x).map(|(said, pieces)| (x.id, said, pieces, [x.position.x, x.position.y, x.position.z], short(&x.kind.id).replace('_', " "))))
++        .filter_map(|x| mob_find(m, x).map(|(said, pieces)| (x.core.id, said, pieces, [x.core.position.x, x.core.position.y, x.core.position.z], short(&x.kind.id).replace('_', " "))))
+         .collect();
+@@ -587,4 +587,4 @@ pub(super) fn draw(game: &ClientGame<'_>, cam: &Camera, mods: &[Module], out: &m
+         let (lo, hi) = (b.min_position(), b.max_position());
+-        let off = [lerp(mob.previous.x, mob.position.x) - mob.position.x, lerp(mob.previous.y, mob.position.y) - mob.position.y,
+-            lerp(mob.previous.z, mob.position.z) - mob.position.z];
++        let off = [lerp(mob.previous.x, mob.core.position.x) - mob.core.position.x, lerp(mob.previous.y, mob.core.position.y) - mob.core.position.y,
++            lerp(mob.previous.z, mob.core.position.z) - mob.core.position.z];
+         ([lo.x + off[0], lo.y + off[1], lo.z + off[2]], [hi.x + off[0], hi.y + off[1], hi.z + off[2]])
+@@ -596,3 +596,3 @@ pub(super) fn draw(game: &ClientGame<'_>, cam: &Camera, mods: &[Module], out: &m
+             for (id, pieces) in &g.mobs {
+-                let Some(mob) = game.entities.mobs.iter().find(|x| x.id == *id) else { continue };
++                let Some(mob) = game.entities.mobs.iter().find(|x| x.core.id == *id) else { continue };
+                 let (lo, hi) = top_of(mob);
+@@ -614,3 +614,3 @@ pub(super) fn draw(game: &ClientGame<'_>, cam: &Camera, mods: &[Module], out: &m
+         let (carried_on, unknown_on) = (m.b("Carried"), m.b("Unknown slots"));
+-        for mob in game.entities.mobs.iter().filter(|x| is_player(x) && x.alive() && !x.removed && !own(game, x.id)) {
++        for mob in game.entities.mobs.iter().filter(|x| is_player(x) && x.alive() && !x.removed && !own(game, x.core.id)) {
+             let (lo, hi) = top_of(mob);
+@@ -620,5 +620,5 @@ pub(super) fn draw(game: &ClientGame<'_>, cam: &Camera, mods: &[Module], out: &m
+             }
+-            let Some(name) = game.remote_player_name(mob.id) else { continue };
++            let Some(name) = game.remote_player_name(mob.core.id) else { continue };
+             // Above Nametags' tag, else above the game's own name over the head.
+-            let anchor = match tags.iter().find(|(id, _)| *id == mob.id) {
++            let anchor = match tags.iter().find(|(id, _)| *id == mob.core.id) {
+                 Some((_, at)) => Some(*at),
+--- a/src/game/goto.rs
++++ b/src/game/goto.rs
+@@ -8,3 +8,4 @@ use crate::game::sunset_starling::prelude::*;
+ use crate::game::sunset_compat::SunsetGame as _;
+-use crate::game::sunset_starling::scope::{Break, ClientGame, Goto, MOVE_KEYS, Progress, TaskKind};
++use super::{Break, Goto, MOVE_KEYS, Progress, TaskKind};
++use crate::game::ClientGame;
+ use std::sync::Mutex;
+@@ -210,3 +211,3 @@ pub(super) fn dig(game: &mut ClientGame<'_>, pos: [i32; 3], seconds: f64) -> Res
+         before,
+-        items_before: game.entities.dropped.iter().map(|i| i.id).collect(),
++        items_before: game.entities.dropped.iter().map(|i| i.core.id).collect(),
+         inventory: game.inventory_counts(),
+@@ -251,4 +252,4 @@ fn player_at(game: &ClientGame<'_>, name: &str) -> Option<(String, [f64; 3])> {
+     let (id, listed) = game.remote_player_names().into_iter().find(|(_, n)| n.eq_ignore_ascii_case(name))?;
+-    let m = game.entities.mobs.iter().find(|m| m.id == id && m.alive() && !m.removed)?;
+-    Some((listed, [m.position.x, m.position.y, m.position.z]))
++    let m = game.entities.mobs.iter().find(|m| m.core.id == id && m.alive() && !m.removed)?;
++    Some((listed, [m.core.position.x, m.core.position.y, m.core.position.z]))
+ }
+--- a/src/game/gui_move_remote.rs
++++ b/src/game/gui_move_remote.rs
+@@ -3,2 +3,3 @@ use crate::game::sunset_starling::prelude::*;
+ use super::*;
++use crate::game::ClientGame;
+ use sunrise_protocol::packets::play::{Clientbound as C, Serverbound as S};
+@@ -128,2 +129,9 @@ pub(crate) fn rebase(
+             };
++            // A stack the game can't hash can't be sent: the clicks are not replayed.
++            let hashed: std::result::Result<Vec<_>, sunrise_protocol::Error> =
++                changed.iter().map(|(slot, stack)| game.hashed_stack(stack).map(|hash| (*slot, hash))).collect();
++            let (Ok(hashed), Ok(hashed_carried)) = (hashed, game.hashed_stack(&carried)) else {
++                base.restore(game);
++                return false;
++            };
+             if let Some((_, result)) = changed.iter().find(|(slot, _)| *slot == 0) {
+@@ -139,7 +147,4 @@ pub(crate) fn rebase(
+                 input: input_ordinal(kind),
+-                changed: changed
+-                    .iter()
+-                    .map(|(slot, stack)| (*slot, game.hashed_stack(stack)))
+-                    .collect(),
+-                carried: game.hashed_stack(&carried),
++                changed: hashed,
++                carried: hashed_carried,
+             };
+--- a/src/game/hand_view.rs
++++ b/src/game/hand_view.rs
+@@ -263,2 +263,13 @@ fn block_18() -> Mat4 {
+ 
++// The game's first-person display of a flat item (item/generated, item/handheld), mirrored in the left hand.
++fn flat_display(left: bool) -> Mat4 {
++    let s = if left { -1.0 } else { 1.0 };
++    t(s * 1.13 / 16.0, 0.2, 1.13 / 16.0) * r(Vec3::Y, s * -90.0) * r(Vec3::Z, s * 25.0) * sc(0.68)
++}
++
++// Whether a layer is drawn with that display: a resource pack's own keeps the game's pose.
++pub(crate) fn is_flat_display(matrix: &Mat4, left: bool) -> bool {
++    matrix.abs_diff_eq(flat_display(left) * t(-0.5, -0.5, -0.5), 1e-4)
++}
++
+ // What follows 1.8's pose of a flat item, Horizon's Combat feel Legacy's (first_person::legacy_item_pose): 1.8's
+@@ -267,3 +278,3 @@ fn block_18() -> Mat4 {
+ fn native_tail() -> Mat4 {
+-    t(0.0, 0.25, 0.125) * r(Vec3::Y, -135.0) * r(Vec3::Z, 25.0) * sc(1.7) * sc(0.5) * sunrise_client_lib::first_person::modern_flat_display(false).inverse()
++    t(0.0, 0.25, 0.125) * r(Vec3::Y, -135.0) * r(Vec3::Z, 25.0) * sc(1.7) * sc(0.5) * flat_display(false).inverse()
+ }
+--- a/src/game/hands.rs
++++ b/src/game/hands.rs
+@@ -277,5 +277,5 @@ fn wanted(game: &ClientGame<'_>, m: &Module) -> bool {
+                 && !mob.removed
+-                && Some(mob.id) != own
++                && Some(mob.core.id) != own
+                 && (mob.kind.id == "minecraft:player" || mob.hostile() || mob.kind.category == "monster")
+-                && util::dist(eye, [mob.position.x, mob.position.y + 1.0, mob.position.z]) <= m.n("Shield range")
++                && util::dist(eye, [mob.core.position.x, mob.core.position.y + 1.0, mob.core.position.z]) <= m.n("Shield range")
+         })
+@@ -297,4 +297,4 @@ fn wanted(game: &ClientGame<'_>, m: &Module) -> bool {
+ pub(super) fn before_hits(game: &mut ClientGame<'_>, hits: bool) {
+-    legacy_pre_tick(game, hits || game.attack_clicks.count() > 0);
+-    if !shielding(game) || !(hits || game.attack_clicks.count() > 0) {
++    legacy_pre_tick(game, hits || game.local_attack_clicks() > 0);
++    if !shielding(game) || !(hits || game.local_attack_clicks() > 0) {
+         return;
+@@ -327,3 +327,3 @@ fn legacy_pre_tick(game: &mut ClientGame<'_>, hits: bool) {
+                 == super::sunset_aura_timing::Version::Legacy
+-            && super::sunset_aura::target_id().is_some_and(|id| game.entities.mobs.iter().any(|mob| mob.id == id && mob.alive() && !mob.removed))
++            && super::sunset_aura::target_id().is_some_and(|id| game.entities.mobs.iter().any(|mob| mob.core.id == id && mob.alive() && !mob.removed))
+     }).map(|_| game.selected);
+--- a/src/game/hud_bars.rs
++++ b/src/game/hud_bars.rs
+@@ -15,3 +15,2 @@ use crate::game::sunset_hunger::{BARS, Bars};
+ use sunrise_client_lib::items::ItemStack;
+-use sunrise_client_lib::pvp_hud::{self, WidgetId};
+ use std::cell::Cell;
+@@ -29,4 +28,2 @@ static CHAT_PRESSED: AtomicBool = AtomicBool::new(false);
+ static CHAT_RIGHT: AtomicBool = AtomicBool::new(false);
+-// One of Horizon's widgets was moved and Horizon's options are not saved yet (they are when the drag ends).
+-static WIDGET_MOVED: AtomicBool = AtomicBool::new(false);
+ 
+@@ -125,3 +122,3 @@ pub(super) fn plain<R>(f: impl FnOnce() -> R) -> R {
+ // small, in its top left corner, in the colour of its bar.
+-pub(super) fn item_model(game: &ClientGame<'_>, batch: &mut HudBatch, stack: &ItemStack, x: f32, y: f32) -> ControlFlow<()> {
++pub(super) fn item_model(game: &ClientGame<'_>, batch: &mut HudBatch, stack: &ItemStack, x: f32, y: f32, seed: i32) -> ControlFlow<()> {
+     let mode = DURABILITY.load(Relaxed);
+@@ -133,3 +130,3 @@ pub(super) fn item_model(game: &ClientGame<'_>, batch: &mut HudBatch, stack: &It
+     };
+-    plain(|| game.draw_item_model(batch, stack, x, y));
++    plain(|| game.draw_item_model(batch, stack, x, y, seed));
+     let text = if mode == 2 { format!("{}%", percent(stack.damage, max)) } else { max.saturating_sub(stack.damage).to_string() };
+@@ -289,59 +286,16 @@ pub(super) fn chat_closed() {
+ 
+-// Horizon's own HUD widgets (its PvP & HUD page: FPS, CPS, ping and the rest), framed and dragged with Sunset's: each by
+-// a name of its own here. Their places are Horizon's (its layout, in its options), as its own HUD editor sets them.
+-const WIDGETS: [(WidgetId, &str); 13] = [
+-    (WidgetId::Armour, "Horizon armor"),
+-    (WidgetId::Effects, "Horizon effects"),
+-    (WidgetId::Held, "Horizon held item"),
+-    (WidgetId::Ping, "Horizon ping"),
+-    (WidgetId::Coords, "Horizon coordinates"),
+-    (WidgetId::Server, "Horizon server"),
+-    (WidgetId::Combo, "Horizon combo"),
+-    (WidgetId::Fps, "Horizon FPS"),
+-    (WidgetId::Cps, "Horizon CPS"),
+-    (WidgetId::Keys, "Horizon keystrokes"),
+-    (WidgetId::Clock, "Horizon clock"),
+-    (WidgetId::Reach, "Horizon reach"),
+-    (WidgetId::Speed, "Horizon speed"),
+-];
+-
+-// The Horizon widget an element's name is, if it is one.
+-pub(super) fn widget(name: &str) -> Option<WidgetId> {
+-    WIDGETS.iter().find(|w| w.1 == name).map(|w| w.0)
+-}
+-
+-// The widgets Horizon drew this frame (before the mods' HUD), as elements the editor can take.
+-pub(super) fn place_widgets(game: &ClientGame<'_>, w: f32, h: f32) {
+-    for &(id, rect) in &game.pvp.boxes {
+-        if let Some(&(_, name)) = WIDGETS.iter().find(|x| x.0 == id) {
+-            place(name, rect, w, h);
+-        }
+-    }
+-}
++// Starling draws no HUD widgets of its own: none to place, move or reset.
++pub(super) enum WidgetId {}
+ 
+-// A widget dragged with its top left corner to (x, y): its place in Horizon's layout, kept on screen.
+-pub(super) fn move_widget(game: &mut ClientGame<'_>, id: WidgetId, x: f32, y: f32) {
+-    let Some(&(_, [_, _, bw, bh])) = game.pvp.boxes.iter().find(|b| b.0 == id) else {
+-        return;
+-    };
+-    let at = pvp_hud::to_fractions((x, y), (bw, bh), game.gui_size());
+-    let place = game.client.settings.extras.pvp.layout.get_mut(id);
+-    if place.at != Some(at) {
+-        place.at = Some(at);
+-        WIDGET_MOVED.store(true, Relaxed);
+-    }
++pub(super) fn widget(_: &str) -> Option<WidgetId> {
++    None
+ }
+-
+-// A right click on a widget: back to its corner, at the size it has.
+-pub(super) fn reset_widget(game: &mut ClientGame<'_>, id: WidgetId) {
+-    game.client.settings.extras.pvp.layout.get_mut(id).at = None;
+-    WIDGET_MOVED.store(true, Relaxed);
++pub(super) fn place_widgets(_: &ClientGame<'_>, _: f32, _: f32) {}
++pub(super) fn move_widget(_: &mut ClientGame<'_>, id: WidgetId, _: f32, _: f32) {
++    match id {}
+ }
+-
+-// No widget is being dragged: Horizon's options are saved if one moved (as its own editor does on the release).
+-pub(super) fn settle_widgets(game: &ClientGame<'_>) {
+-    if WIDGET_MOVED.swap(false, Relaxed) {
+-        game.client.settings.save(&ClientGame::options_path());
+-    }
++pub(super) fn reset_widget(_: &mut ClientGame<'_>, id: WidgetId) {
++    match id {}
+ }
++pub(super) fn settle_widgets(_: &ClientGame<'_>) {}
+ 
+@@ -466,3 +420,3 @@ fn effect_bands(game: &ClientGame<'_>, w: f32) -> [Option<[f32; 4]>; 2] {
+     };
+-    if own_list || game.client.settings.extras.pvp.hud.effects {
++    if own_list {
+         return [None, None];
+--- a/src/game/hud_place.rs
++++ b/src/game/hud_place.rs
+@@ -32,3 +32,3 @@ pub(super) fn parse(choice: &str, default: Corner) -> Place {
+     }
+-    Place::Corner(Corner::ALL.into_iter().find(|c| c.label() == choice).unwrap_or(default))
++    Place::Corner(Corner::ALL.into_iter().find(|c| crate::game::sunset_starling::corner_label(*c) == choice).unwrap_or(default))
+ }
+--- a/src/game/hunger_flags.rs
++++ b/src/game/hunger_flags.rs
+@@ -35,89 +35,2 @@ pub fn bars() -> Bars {
+ 
+-// The food icons' spots: from the right end of the row, (x, y) of the n-th.
+-fn icon(w: i32, h: i32, n: i32) -> (i32, i32) {
+-    (w / 2 + 91 - n * 8 - 9, h - 39)
+-}
+-
+-fn sprite(name: &'static str, (x, y): (i32, i32), color: u32) -> GuiDraw {
+-    GuiDraw::Sprite { sprite: Cow::Borrowed(name), x, y, w: 9, h: 9, region: None, color, blend: Blend::Textured }
+-}
+-
+-fn fill(x0: i32, y0: i32, x1: i32, y1: i32, color: u32) -> GuiDraw {
+-    GuiDraw::Fill { x0, y0, x1, y1, color }
+-}
+-
+-// A gold frame round the n-th icon for `points` (0 to 2) of saturation: a whole frame for two, the right half for one.
+-fn frame(out: &mut Vec<GuiDraw>, (x, y): (i32, i32), points: f32, color: u32) {
+-    if points <= 0.0 {
+-        return;
+-    }
+-    let left = if points >= 2.0 { x } else { x + 9 - (9.0 * points / 2.0).ceil() as i32 };
+-    out.push(fill(left, y, x + 9, y + 1, color));
+-    out.push(fill(left, y + 8, x + 9, y + 9, color));
+-    out.push(fill(x + 8, y + 1, x + 9, y + 8, color));
+-    if points >= 2.0 {
+-        out.push(fill(x, y + 1, x + 1, y + 8, color));
+-    }
+-}
+-
+-// HealthHud::layout: the game's own layout, with the food row while riding and the food overlays.
+-pub fn layout(hud: &mut HealthHud, i: &HealthInputs, w: i32, h: i32) -> ControlFlow<Vec<GuiDraw>> {
+-    if INSIDE.with(Cell::get) {
+-        return ControlFlow::Continue(());
+-    }
+-    let b = bars();
+-    let riding = b.mount && i.vehicle_hearts > 0;
+-    let food_row = i.vehicle_hearts == 0 || riding;
+-    let overlays = food_row && (b.preview.is_some() || b.saturation || b.exhaustion.is_some());
+-    if !riding && !overlays {
+-        return ControlFlow::Continue(());
+-    }
+-    let own = HealthInputs { vehicle_hearts: if riding { 0 } else { i.vehicle_hearts }, ..*i };
+-    let mut out = Vec::new();
+-    // Exhaustion under the icons, from the right end.
+-    if let Some(e) = b.exhaustion.filter(|_| food_row) {
+-        let width = (81.0 * (e / 4.0).clamp(0.0, 1.0)).round() as i32;
+-        let (right, y) = (w / 2 + 91, h - 39);
+-        if width > 0 {
+-            out.push(fill(right - width, y, right, y + 9, 0x60FF_FFFF));
+-        }
+-    }
+-    INSIDE.with(|c| c.set(true));
+-    // The game lays the air bubbles out here too, over the food row it draws for `own`; the mount's hearts go up over
+-    // both (`raise`).
+-    out.extend(hud.layout(&own, w, h));
+-    INSIDE.with(|c| c.set(false));
+-    if !food_row {
+-        return ControlFlow::Break(out);
+-    }
+-    // Flashing, as the game's own blink: half a second each way.
+-    let pulse = ((i.millis % 1000) as f32 / 1000.0 * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+-    let alpha = |a: f32| (((0.25 + 0.6 * a) * 255.0) as u32) << 24;
+-    if b.saturation {
+-        for n in 0..10 {
+-            frame(&mut out, icon(w, h, n), (i.saturation - 2.0 * n as f32).min(2.0), 0xFFFF_C800);
+-        }
+-    }
+-    if let Some((food, saturation)) = b.preview {
+-        let full = if i.hunger { "hud/food_full_hunger" } else { "hud/food_full" };
+-        let half = if i.hunger { "hud/food_half_hunger" } else { "hud/food_half" };
+-        for n in 0..10 {
+-            let point = n * 2 + 1;
+-            if point >= i.food && point < food {
+-                out.push(sprite(full, icon(w, h, n), alpha(pulse) | 0xFF_FFFF));
+-            } else if point == food && point > i.food {
+-                out.push(sprite(half, icon(w, h, n), alpha(pulse) | 0xFF_FFFF));
+-            }
+-            if b.saturation {
+-                let now = (i.saturation - 2.0 * n as f32).clamp(0.0, 2.0);
+-                let then = (saturation - 2.0 * n as f32).min(2.0);
+-                if then > now {
+-                    frame(&mut out, icon(w, h, n), then, alpha(pulse) | 0xFF_C800);
+-                }
+-            }
+-        }
+-    }
+-    ControlFlow::Break(out)
+-}
+-
+ // vehicle_health: the mount's hearts moved up over the food row.
+--- a/src/game/hurt_remote.rs
++++ b/src/game/hurt_remote.rs
+@@ -11,3 +11,3 @@ pub(crate) fn damage_notice(game: &ClientGame<'_>, packet: &C, enemy: impl FnOnc
+     let victim = u32::try_from(p.id).ok()?;
+-    game.entities.mobs.iter().find(|m| m.id == victim && !m.removed && m.alive())?;
++    game.entities.mobs.iter().find(|m| m.core.id == victim && !m.removed && m.alive())?;
+     let remote = game.client.remote.as_ref()?;
+--- a/src/game/lag.rs
++++ b/src/game/lag.rs
+@@ -250,3 +250,3 @@ pub(super) fn held(game: &ClientGame<'_>, packet: &S) -> bool {
+         S::Attack(a) if lag(|l| l.mode == "Repel" && l.repel.is_none() && l.told.is_some_and(|t| now - t < TOLD)) => {
+-            let hurt = game.entities.mobs.iter().find(|m| m.id as i32 == a.id).map_or(0, |m| m.hurt_time);
++            let hurt = game.entities.mobs.iter().find(|m| m.core.id as i32 == a.id).map_or(0, |m| m.hurt_time);
+             lag(|l| {
+@@ -404,9 +404,9 @@ pub(super) fn enemy(game: &ClientGame<'_>, range: f64, facing: bool) -> bool {
+     game.entities.mobs.iter().any(|m| {
+-        if m.removed || !m.alive() || m.kind.id != "minecraft:player" || m.id == me {
++        if m.removed || !m.alive() || m.kind.id != "minecraft:player" || m.core.id == me {
+             return false;
+         }
+-        if game.remote_player_name(m.id).is_none_or(|n| friends.iter().any(|f| f.eq_ignore_ascii_case(n))) {
++        if game.remote_player_name(m.core.id).is_none_or(|n| friends.iter().any(|f| f.eq_ignore_ascii_case(n))) {
+             return false;
+         }
+-        let d = [m.position.x - p.position.x, m.position.y - p.position.y, m.position.z - p.position.z];
++        let d = [m.core.position.x - p.position.x, m.core.position.y - p.position.y, m.core.position.z - p.position.z];
+         if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() > range {
+@@ -431,3 +431,3 @@ fn nearest_enemy(game: &ClientGame<'_>) -> Option<f64> {
+         .filter(|m| super::sunset_util::player_enemy(game, m))
+-        .map(|m| super::sunset_util::dist(me, [m.position.x, m.position.y, m.position.z]))
++        .map(|m| super::sunset_util::dist(me, [m.core.position.x, m.core.position.y, m.core.position.z]))
+         .min_by(f64::total_cmp)
+@@ -476,3 +476,3 @@ fn plan(game: &ClientGame<'_>, m: &Module, now: Instant) -> Option<Plan> {
+             };
+-            let hurt = game.entities.mobs.iter().find(|x| x.id as i32 == id).map(|x| x.hurt_time as i32);
++            let hurt = game.entities.mobs.iter().find(|x| x.core.id as i32 == id).map(|x| x.hurt_time as i32);
+             if now >= until || hurt.is_none_or(|h| h <= 1) {
+--- a/src/game/loot_guard.rs
++++ b/src/game/loot_guard.rs
+@@ -88,3 +88,3 @@ pub(super) fn allows(game: &ClientGame<'_>, blast: Blast, protect: bool) -> bool
+             || game.entities.dropped.iter().any(|item| {
+-                let p = [item.position.x, item.position.y, item.position.z];
++                let p = [item.core.position.x, item.core.position.y, item.core.position.z];
+                 (0..3).all(|i| (p[i] - at[i]).abs() <= LOOT_BOX[i])
+--- a/src/game/melee.rs
++++ b/src/game/melee.rs
+@@ -273,3 +273,3 @@ fn available_item<'a>(game: &'a ClientGame<'_>, slot: usize) -> Option<&'a ItemS
+ fn known_friend(game: &ClientGame<'_>, id: u32) -> bool {
+-    game.entities.mobs.iter().any(|m| m.id == id && m.kind.id == "minecraft:player")
++    game.entities.mobs.iter().any(|m| m.core.id == id && m.kind.id == "minecraft:player")
+         && game.remote_player_name(id).is_some_and(|name| with(|s| s.friends.iter().any(|f| f.eq_ignore_ascii_case(name))))
+@@ -285,3 +285,3 @@ fn enemy(game: &ClientGame<'_>, mob: &Mob, mobs: bool) -> bool {
+         && mob.kind.id != "minecraft:armor_stand"
+-        && game.riding != Some(mob.id)
++        && game.riding != Some(mob.core.id)
+ }
+@@ -357,3 +357,3 @@ fn spear_hits_at(game: &ClientGame<'_>, yaw: f32, pitch: f32) -> Option<Vec<usiz
+         .enumerate()
+-        .filter(|(_, m)| m.alive() && !m.removed && game.riding != Some(m.id))
++        .filter(|(_, m)| m.alive() && !m.removed && game.riding != Some(m.core.id))
+         .map(|(i, m)| (i, m.bounds()))
+@@ -390,3 +390,3 @@ pub(super) fn guard_stab_at(game: &ClientGame<'_>, yaw: f32, pitch: f32) -> bool
+     let hits = spear_hits_at(game, yaw, pitch);
+-    let friend = hits.as_ref().and_then(|hits| hits.iter().map(|&i| game.entities.mobs[i].id).find(|&id| known_friend(game, id)));
++    let friend = hits.as_ref().and_then(|hits| hits.iter().map(|&i| game.entities.mobs[i].core.id).find(|&id| known_friend(game, id)));
+     if let Some(id) = friend {
+@@ -415,3 +415,3 @@ fn stop_guarded_use(game: &mut ClientGame<'_>) {
+ pub(super) fn observed_shield(game: &ClientGame<'_>, id: u32) -> bool {
+-    let Some(mob) = game.entities.mobs.iter().find(|m| m.id == id && m.alive() && !m.removed) else {
++    let Some(mob) = game.entities.mobs.iter().find(|m| m.core.id == id && m.alive() && !m.removed) else {
+         return false;
+@@ -436,3 +436,3 @@ pub(super) fn observed_shield(game: &ClientGame<'_>, id: u32) -> bool {
+             && policy::facing_attack(
+-                [mob.position.x, mob.position.y, mob.position.z],
++                [mob.core.position.x, mob.core.position.y, mob.core.position.z],
+                 mob.head_yaw,
+@@ -446,3 +446,3 @@ pub(super) fn observed_shield(game: &ClientGame<'_>, id: u32) -> bool {
+ fn holds_shield(game: &ClientGame<'_>, id: u32) -> bool {
+-    game.entities.mobs.iter().find(|m| m.id == id).is_some_and(|mob| {
++    game.entities.mobs.iter().find(|m| m.core.id == id).is_some_and(|mob| {
+         [mob.extra.sunset_main_hand(), mob.extra.sunset_off_hand()]
+@@ -542,3 +542,3 @@ fn preferred_weapon(game: &ClientGame<'_>, id: u32) -> Option<WeaponPlan> {
+     let m = module(WEAPON).filter(|m| holding(game, m))?;
+-    let target = game.entities.mobs.iter().find(|m| m.id == id && m.alive() && !m.removed)?;
++    let target = game.entities.mobs.iter().find(|m| m.core.id == id && m.alive() && !m.removed)?;
+     let plan = |slot, owner| WeaponPlan { slot, owner, restore: m.b("Swap back"), delay: back_delay(game, &m) };
+@@ -568,3 +568,3 @@ pub(super) fn axe_at_shield(game: &ClientGame<'_>, id: u32) -> bool {
+     module(WEAPON).is_some_and(|m| weapon_on(&m, SHIELD) && holding(game, &m))
+-        && game.entities.mobs.iter().any(|t| t.id == id && t.alive() && !t.removed && t.kind.id == "minecraft:player")
++        && game.entities.mobs.iter().any(|t| t.core.id == id && t.alive() && !t.removed && t.kind.id == "minecraft:player")
+         && shield_counts(game, id)
+@@ -662,3 +662,3 @@ fn note_attack(game: &ClientGame<'_>, id: u32) {
+     };
+-    let living = game.entities.mobs.iter().any(|t| t.id == id && t.alive() && !t.removed);
++    let living = game.entities.mobs.iter().any(|t| t.core.id == id && t.alive() && !t.removed);
+     let tap = module(TAP);
+@@ -685,3 +685,3 @@ fn in_reach(game: &ClientGame<'_>, id: u32) -> bool {
+     }
+-    let (Some(eye), Some(target)) = (game.eye_position(), game.entities.mobs.iter().find(|m| m.id == id)) else {
++    let (Some(eye), Some(target)) = (game.eye_position(), game.entities.mobs.iter().find(|m| m.core.id == id)) else {
+         return false;
+@@ -744,3 +744,3 @@ fn keep_sprint(game: &ClientGame<'_>, id: u32) {
+     };
+-    let player = game.entities.mobs.iter().any(|t| t.id == id && t.alive() && !t.removed && t.kind.id == "minecraft:player");
++    let player = game.entities.mobs.iter().any(|t| t.core.id == id && t.alive() && !t.removed && t.kind.id == "minecraft:player");
+     if !player
+@@ -775,3 +775,3 @@ fn note_stab_at(game: &ClientGame<'_>, yaw: f32, pitch: f32) {
+     {
+-        start_tap(game, &m, target.id);
++        start_tap(game, &m, target.core.id);
+     }
+@@ -883,3 +883,3 @@ fn s_tap_tick(game: &mut ClientGame<'_>, jump: bool) -> Option<bool> {
+         back_pressed,
+-        target_valid: game.entities.mobs.iter().any(|t| t.id == tap.target && t.alive() && !t.removed),
++        target_valid: game.entities.mobs.iter().any(|t| t.core.id == tap.target && t.alive() && !t.removed),
+         movement_taken: movement_taken || (!back_pressed && game.client.keys.raw(&KeyCode::KeyS)),
+@@ -931,3 +931,3 @@ fn gap_to(game: &ClientGame<'_>, id: u32) -> Option<policy::Gap> {
+     let eye = game.eye_position()?;
+-    let t = game.entities.mobs.iter().find(|m| m.id == id)?;
++    let t = game.entities.mobs.iter().find(|m| m.core.id == id)?;
+     let b = t.bounds();
+@@ -949,3 +949,3 @@ fn gap_to(game: &ClientGame<'_>, id: u32) -> Option<policy::Gap> {
+         mine: along(p.position.x - game.previous_position.x, p.position.z - game.previous_position.z),
+-        theirs: along(t.position.x - t.previous.x, t.position.z - t.previous.z),
++        theirs: along(t.core.position.x - t.previous.x, t.core.position.z - t.previous.z),
+         ground: p.ground.on_ground,
+@@ -1065,3 +1065,3 @@ fn poke_slot(game: &mut ClientGame<'_>, m: &Module) -> Option<usize> {
+     let ordinary = game.player.as_mut()?.attribute("minecraft:entity_interaction_range").ok()?;
+-    if hits.iter().any(|&i| known_friend(game, game.entities.mobs[i].id)) {
++    if hits.iter().any(|&i| known_friend(game, game.entities.mobs[i].core.id)) {
+         return None;
+@@ -1116,6 +1116,6 @@ fn reach_target(game: &ClientGame<'_>) -> Option<u32> {
+             let b = t.bounds();
+-            let their_eye = [t.position.x, t.position.y + t.eye_height(), t.position.z];
++            let their_eye = [t.core.position.x, t.core.position.y + t.eye_height(), t.core.position.z];
+             t.alive()
+                 && !t.removed
+-                && p.position.distance_squared(t.position).sqrt() <= REACH_NEAR
++                && p.position.distance_squared(t.core.position).sqrt() <= REACH_NEAR
+                 && super::sunset_combat::clip_clear(game, eye, their_eye, util::dist(eye, their_eye))
+@@ -1123,3 +1123,3 @@ fn reach_target(game: &ClientGame<'_>) -> Option<u32> {
+         })
+-        .map(|t| t.id)
++        .map(|t| t.core.id)
+ }
+@@ -1216,3 +1216,3 @@ pub(super) fn before_click(game: &mut ClientGame<'_>) -> Option<bool> {
+     if let Some((index, distance, _)) = game.mob_hit() {
+-        let id = game.entities.mobs[index].id;
++        let id = game.entities.mobs[index].core.id;
+         let held = game.selected;
+@@ -1323,3 +1323,3 @@ fn queue_action(game: &mut ClientGame<'_>, owner: &'static str, m: Module, actio
+         }
+-        let under =|game: &ClientGame<'_>, id: u32| game.mob_hit().is_some_and(|(i, d, _)| game.entities.mobs[i].id == id && game.before_block(d));
++        let under =|game: &ClientGame<'_>, id: u32| game.mob_hit().is_some_and(|(i, d, _)| game.entities.mobs[i].core.id == id && game.before_block(d));
+         let slot = match action {
+@@ -1401,3 +1401,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+     }
+-    if !allowed(game) || acted(game) || game.attack_clicks.count() > 0 || game.client.clicks.miss_time > 0 || state(|s| s.lease.is_some()) {
++    if !allowed(game) || acted(game) || game.local_attack_clicks() > 0 || game.client.clicks.miss_time > 0 || state(|s| s.lease.is_some()) {
+         return;
+@@ -1419,3 +1419,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+     }
+-    let id = game.entities.mobs[index].id;
++    let id = game.entities.mobs[index].core.id;
+     if let Some(m) = section(SHIELD).filter(|m| m.p("Shield mode") == "Auto")
+@@ -1435,3 +1435,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>) {
+ pub(super) fn claim_tick(game: &mut ClientGame<'_>) {
+-    game.attack_clicks.clear();
++    game.clear_local_attack_clicks();
+     game.client.clicks.miss_time = game.client.clicks.miss_time.max(1);
+@@ -1481,3 +1481,3 @@ pub(super) fn spear_pass(game: &mut ClientGame<'_>, id: u32) {
+     let every = section(SPEAR).is_some_and(|m| m.p("Spear reach") == "Every hit");
+-    let (Some(eye), Some(target)) = (game.eye_position(), game.entities.mobs.iter().find(|m| m.id == id)) else {
++    let (Some(eye), Some(target)) = (game.eye_position(), game.entities.mobs.iter().find(|m| m.core.id == id)) else {
+         return;
+--- a/src/game/mine.rs
++++ b/src/game/mine.rs
+@@ -283,3 +283,3 @@ fn gather(game: &mut ClientGame<'_>, m: &mut Mine) -> Result<bool, String> {
+     let far = |a: [f64; 3], b: [f64; 3]| (a[0] - b[0]).hypot(a[2] - b[2]).hypot(a[1] - b[1]);
+-    let items: Vec<[f64; 3]> = game.entities.dropped.iter().map(|i| [i.position.x, i.position.y, i.position.z]).collect();
++    let items: Vec<[f64; 3]> = game.entities.dropped.iter().map(|i| [i.core.position.x, i.core.position.y, i.core.position.z]).collect();
+     let mut i = 0;
+--- a/src/game/murder.rs
++++ b/src/game/murder.rs
+@@ -72,6 +72,6 @@ pub(super) fn tick(game: &mut ClientGame<'_>, esp: Option<&Module>) {
+         .iter()
+-        .filter(|mob| mob.kind.id == "minecraft:player" && mob.alive() && !mob.removed && Some(mob.id as i32) != own)
++        .filter(|mob| mob.kind.id == "minecraft:player" && mob.alive() && !mob.removed && Some(mob.core.id as i32) != own)
+         .filter(|mob| mob.extra.sunset_main_hand().as_deref().is_some_and(|item| listed(game, m.t("Murderer items"), item)))
+-        .filter(|mob| finder(|f| f.suspects.iter().all(|s| s.0 != mob.id)))
+-        .map(|mob| (mob.id, names.iter().find(|n| n.0 == mob.id).map_or_else(|| format!("#{}", mob.id), |n| n.1.clone())))
++        .filter(|mob| finder(|f| f.suspects.iter().all(|s| s.0 != mob.core.id)))
++        .map(|mob| (mob.core.id, names.iter().find(|n| n.0 == mob.core.id).map_or_else(|| format!("#{}", mob.core.id), |n| n.1.clone())))
+         .collect();
+@@ -97,3 +97,3 @@ pub(super) fn draw(game: &ClientGame<'_>, esp: &Module, w: f32, out: &mut Vec<Sh
+     let here: Vec<String> = finder(|f| {
+-        f.suspects.iter().filter(|s| game.entities.mobs.iter().any(|m| m.id == s.0 && !m.removed)).map(|s| s.1.clone()).collect()
++        f.suspects.iter().filter(|s| game.entities.mobs.iter().any(|m| m.core.id == s.0 && !m.removed)).map(|s| s.1.clone()).collect()
+     });
+--- a/src/game/packet_tap.rs
++++ b/src/game/packet_tap.rs
+@@ -72,3 +72,3 @@ fn boundary(event: &Event) -> bool {
+         event,
+-        Event::Joined { .. } | Event::Reconfiguring | Event::Reconfigured(_) | Event::Disconnected { .. }
++        Event::Joined { .. } | Event::Reconfiguring(_) | Event::Reconfigured { .. } | Event::Disconnected { .. }
+     )
+@@ -281,3 +281,3 @@ fn scan_seen(event: &Event, active: bool) {
+     let generation = match event {
+-        Event::Joined { .. } | Event::Reconfigured(_) => PLAY_GEN.fetch_add(1, Ordering::Relaxed) + 1,
++        Event::Joined { .. } | Event::Reconfigured { .. } => PLAY_GEN.fetch_add(1, Ordering::Relaxed) + 1,
+         _ => PLAY_GEN.load(Ordering::Relaxed),
+@@ -290,3 +290,3 @@ fn scan_seen(event: &Event, active: bool) {
+         }
+-        Event::Joined { .. } | Event::Reconfigured(_) => {
++        Event::Joined { .. } | Event::Reconfigured { .. } => {
+             brand_to(generation);
+@@ -357,3 +357,3 @@ fn plugin_seen(event: &Event) {
+         Event::Joined { .. } => PLUGIN_CONNECTION.lock().unwrap_or_else(|e| e.into_inner()).push(Connection::Joined),
+-        Event::Disconnected { reason, key, from_server } => PLUGIN_CONNECTION
++        Event::Disconnected { reason, key, from_server, .. } => PLUGIN_CONNECTION
+             .lock()
+@@ -477,3 +477,3 @@ pub fn seen(events: &[Item]) {
+         match event {
+-            Event::Joined { .. } | Event::Reconfigured(_) => crate::game::sunset_util::block_acked(None),
++            Event::Joined { .. } | Event::Reconfigured { .. } => crate::game::sunset_util::block_acked(None),
+             Event::Packet(p) => {
+--- a/src/game/parity.rs
++++ b/src/game/parity.rs
+@@ -189,3 +189,3 @@ pub(super) fn pre_tick(game: &mut ClientGame<'_>) {
+     {
+-        let id = game.entities.mobs[i].id;
++        let id = game.entities.mobs[i].core.id;
+         super::sunset::strike(game, id);
+@@ -275,6 +275,6 @@ fn fake_player(game: &mut ClientGame<'_>, m: Option<&Module>) {
+     }
+-    let here = game.entities.mobs.iter().any(|mob| mob.id == FAKE);
++    let here = game.entities.mobs.iter().any(|mob| mob.core.id == FAKE);
+     match m {
+         Some(m) if !here => {
+-            let (Some(kind), Some(p)) = (game.res.player_type().clone(), game.player.as_ref()) else {
++            let (Some(kind), Some(p)) = (game.client_res().player_type().clone(), game.player.as_ref()) else {
+                 return;
+@@ -291,3 +291,3 @@ fn fake_player(game: &mut ClientGame<'_>, m: Option<&Module>) {
+         }
+-        None if here && parity(|p| std::mem::take(&mut p.fake)) => game.entities.mobs.retain(|mob| mob.id != FAKE),
++        None if here && parity(|p| std::mem::take(&mut p.fake)) => game.entities.mobs.retain(|mob| mob.core.id != FAKE),
+         _ => {}
+@@ -414,3 +414,3 @@ fn interact_ok(game: &ClientGame<'_>, hit: bool) -> bool {
+         let friend = mob.kind.id == "minecraft:player"
+-            && super::sunset::is_friend(&with(|s| s.friends.clone()), &game.remote_player_names(), mob.id);
++            && super::sunset::is_friend(&with(|s| s.friends.clone()), &game.remote_player_names(), mob.core.id);
+         if (covers("Friends") && friend) || (covers("Babies") && mob.is_baby()) || (covers("Nametagged") && mob.custom_name.is_some()) {
+@@ -442,3 +442,3 @@ pub(super) fn use_blocked(game: &ClientGame<'_>) -> bool {
+ pub(super) fn liquid_pick(game: &ClientGame<'_>) -> Option<Option<sunrise_gameplay_common::game::Hit>> {
+-    if !LIQUID.load(Ordering::Relaxed) || game.forced_hit.is_some() || game.client.tick_hit.get().flatten().is_some() {
++    if !LIQUID.load(Ordering::Relaxed) || game.forced_hit().is_some() || game.client.tick_hit.get().flatten().is_some() {
+         return None;
+@@ -503,4 +503,4 @@ fn anti_anvil(game: &mut ClientGame<'_>, m: &Module, feet: [i32; 3]) {
+     let falling = game.entities.falling.iter().any(|f| {
+-        [f.position.x.floor() as i32, f.position.z.floor() as i32] == [feet[0], feet[2]]
+-            && f.position.y > f64::from(head[1])
++        [f.core.position.x.floor() as i32, f.core.position.z.floor() as i32] == [feet[0], feet[2]]
++            && f.core.position.y > f64::from(head[1])
+             && short(&game.res.facts().get(f.state).name).ends_with("anvil")
+@@ -524,7 +524,7 @@ fn auto_anvil(game: &mut ClientGame<'_>, m: &Module) {
+         .iter()
+-        .filter(|mob| mob.kind.id == "minecraft:player" && mob.alive() && !mob.removed && Some(mob.id) != own && !fake(mob.id))
+-        .filter(|mob| !super::sunset::is_friend(&friends, &names, mob.id))
+-        .filter(|mob| util::dist(eye, [mob.position.x, mob.position.y, mob.position.z]) <= m.n("Target range"))
++        .filter(|mob| mob.kind.id == "minecraft:player" && mob.alive() && !mob.removed && Some(mob.core.id) != own && !fake(mob.core.id))
++        .filter(|mob| !super::sunset::is_friend(&friends, &names, mob.core.id))
++        .filter(|mob| util::dist(eye, [mob.core.position.x, mob.core.position.y, mob.core.position.z]) <= m.n("Target range"))
+         .min_by(|a, b| a.health.total_cmp(&b.health))
+-        .map(|mob| [mob.position.x.floor() as i32, mob.position.y.floor() as i32, mob.position.z.floor() as i32]);
++        .map(|mob| [mob.core.position.x.floor() as i32, mob.core.position.y.floor() as i32, mob.core.position.z.floor() as i32]);
+     let Some(feet) = target else {
+--- a/src/game/player.rs
++++ b/src/game/player.rs
+@@ -323,5 +323,5 @@ fn pick_mob(game: &ClientGame<'_>, bits: u64, grow: f64, grown: &[u32], mace: Op
+     let boxed = |m: &sunrise_client_lib::mobs::Mob| {
+-        let mut by = if grown.contains(&m.id) { grow } else { 0.0 };
++        let mut by = if grown.contains(&m.core.id) { grow } else { 0.0 };
+         if let Some((id, extra)) = mace
+-            && id == m.id
++            && id == m.core.id
+         {
+@@ -335,3 +335,3 @@ fn pick_mob(game: &ClientGame<'_>, bits: u64, grow: f64, grown: &[u32], mace: Op
+         .enumerate()
+-        .filter(|(_, m)| m.alive() && Some(m.id) != game.riding)
++        .filter(|(_, m)| m.alive() && Some(m.core.id) != game.riding)
+         .filter_map(|(i, m)| Some((i, sunrise_gameplay_common::game::ray_box(eye, dir, reach, boxed(m))?)))
+@@ -345,3 +345,3 @@ fn pick_mob(game: &ClientGame<'_>, bits: u64, grow: f64, grown: &[u32], mace: Op
+     );
+-    Some((i, t, sunrise_gameplay_common::game::interact_location(point, m.position)))
++    Some((i, t, sunrise_gameplay_common::game::interact_location(point, m.core.position)))
+ }
+@@ -373,3 +373,3 @@ fn hitboxes(game: &ClientGame<'_>, m: Option<&Module>) -> (f64, Vec<u32>) {
+         .iter()
+-        .filter(|mob| Some(mob.id) != own)
++        .filter(|mob| Some(mob.core.id) != own)
+         .filter(|mob| {
+@@ -383,5 +383,5 @@ fn hitboxes(game: &ClientGame<'_>, m: Option<&Module>) -> (f64, Vec<u32>) {
+                 _ => !tok.is_empty() && short(tok) == short(&mob.kind.id),
+-            }) && !(player && m.b("Ignore friends") && super::sunset::is_friend(&friends, &names, mob.id))
++            }) && !(player && m.b("Ignore friends") && super::sunset::is_friend(&friends, &names, mob.core.id))
+         })
+-        .map(|mob| mob.id)
++        .map(|mob| mob.core.id)
+         .collect();
+@@ -398,3 +398,3 @@ pub(super) fn hit_through_walls(game: &ClientGame<'_>, distance: f64) -> bool {
+     };
+-    if distance > w.range || !game.mob_hit().is_some_and(|(i, d, _)| d == distance && w.ids.contains(&game.entities.mobs[i].id)) {
++    if distance > w.range || !game.mob_hit().is_some_and(|(i, d, _)| d == distance && w.ids.contains(&game.entities.mobs[i].core.id)) {
+         return false;
+@@ -628,3 +628,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, mods: &[Module]) {
+         range: m.n("Range"),
+-        ids: game.entities.mobs.iter().filter(|mob| super::sunset_aura::target_filters(game, m, mob, &mob_target(mob))).map(|mob| mob.id).collect(),
++        ids: game.entities.mobs.iter().filter(|mob| super::sunset_aura::target_filters(game, m, mob, &mob_target(mob))).map(|mob| mob.core.id).collect(),
+     });
+--- a/src/game/prediction.rs
++++ b/src/game/prediction.rs
+@@ -109,3 +109,3 @@ pub(super) fn tick(game: &ClientGame<'_>) {
+             s.clock
+-                .tick(s.generation, game.ticks, |id| game.entities.mobs.iter().any(|m| m.id == id && m.alive() && !m.removed));
++                .tick(s.generation, game.ticks, |id| game.entities.mobs.iter().any(|m| m.core.id == id && m.alive() && !m.removed));
+         }
+@@ -145,3 +145,3 @@ fn vec(value: [f64; 3]) -> Vec3 {
+ fn context<'a>(game: &'a ClientGame<'_>, target: &Target) -> Option<CollisionContext<'a>> {
+-    let mob = game.entities.mobs.iter().find(|m| m.id == target.id && !m.removed)?;
++    let mob = game.entities.mobs.iter().find(|m| m.core.id == target.id && !m.removed)?;
+     let held =
+@@ -152,3 +152,3 @@ fn context<'a>(game: &'a ClientGame<'_>, target: &Target) -> Option<CollisionCon
+             kind: if &*mob.kind.id == "minecraft:player" { sunrise_world::collision_context::EntityContextKind::Player } else { sunrise_world::collision_context::EntityContextKind::Living },
+-            y: mob.position.y,
++            y: mob.core.position.y,
+             descending: mob.extra.crouching,
+@@ -160,3 +160,3 @@ fn context<'a>(game: &'a ClientGame<'_>, target: &Target) -> Option<CollisionCon
+ fn subject<'a>(game: &'a ClientGame<'_>, id: u32) -> Option<PowderSnowSubject<'a>> {
+-    let mob = game.entities.mobs.iter().find(|m| m.id == id)?;
++    let mob = game.entities.mobs.iter().find(|m| m.core.id == id)?;
+     Some(PowderSnowSubject {
+@@ -246,3 +246,3 @@ pub(super) fn face_facts(game: &ClientGame<'_>, target: &Target) -> super::sunse
+     use super::{sunset_durability_patch::Prototype, sunset_faceplace_native as native};
+-    let armor = game.entities.mobs.iter().find(|m| m.id == target.id).map_or([None; 4], |mob| {
++    let armor = game.entities.mobs.iter().find(|m| m.core.id == target.id).map_or([None; 4], |mob| {
+         std::array::from_fn(|i| {
+@@ -391,3 +391,3 @@ pub(super) fn packet(game: &ClientGame<'_>, packet: &C) {
+     if let Some(notice) = crate::game::client_side::remote_client::sunset_hurt_remote::damage_notice(game, packet, |id| {
+-        game.entities.mobs.iter().find(|m| m.id == id).is_some_and(|m| util::blast_enemy(game, m))
++        game.entities.mobs.iter().find(|m| m.core.id == id).is_some_and(|m| util::blast_enemy(game, m))
+     }) && let Some(id) = game.client.remote.as_ref().and_then(|r| u32::try_from(r.entity_id).ok())
+--- a/src/game/prediction_remote.rs
++++ b/src/game/prediction_remote.rs
+@@ -35,3 +35,3 @@ pub(crate) fn motion(game: &ClientGame<'_>, id: u32) -> Option<RemoteMotion> {
+     let remote = game.client.remote.as_ref()?;
+-    let mob = game.entities.mobs.iter().find(|m| m.id == id)?;
++    let mob = game.entities.mobs.iter().find(|m| m.core.id == id)?;
+     let tracked = remote.entities.get(&i32::try_from(id).ok()?)?;
+@@ -44,3 +44,3 @@ pub(crate) fn motion(game: &ClientGame<'_>, id: u32) -> Option<RemoteMotion> {
+     Some(RemoteMotion {
+-        rendered: mob.position,
++        rendered: mob.core.position,
+         server,
+--- a/src/game/pvp_bot.rs
++++ b/src/game/pvp_bot.rs
+@@ -248,3 +248,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, mods: &[Module]) {
+         .iter()
+-        .filter(|mob| Some(mob.id) != me && util::player_enemy(game, mob))
++        .filter(|mob| Some(mob.core.id) != me && util::player_enemy(game, mob))
+         .map(util::mob_target)
+--- a/src/game/radar.rs
++++ b/src/game/radar.rs
+@@ -240,3 +240,3 @@ pub(super) fn draw(game: &ClientGame<'_>, batch: &mut HudBatch, [x, y, size]: [f
+             other.kind.id == "minecraft:player"
+-                && Some(other.id) != own
++                && Some(other.core.id) != own
+                 && other.alive()
+@@ -244,7 +244,7 @@ pub(super) fn draw(game: &ClientGame<'_>, batch: &mut HudBatch, [x, y, size]: [f
+                 && !other.is_invisible()
+-                && !crate::game::client_side::remote_client::sunset_radar_players::spectator(game, other.id)
++                && !crate::game::client_side::remote_client::sunset_radar_players::spectator(game, other.core.id)
+         })
+         .filter_map(|other| {
+-            let dx = lerp(other.previous.x, other.position.x) - local[0];
+-            let dz = lerp(other.previous.z, other.position.z) - local[1];
++            let dx = lerp(other.previous.x, other.core.position.x) - local[0];
++            let dz = lerp(other.previous.z, other.core.position.z) - local[1];
+             project(dx, dz, yaw, rotate, range, reach - 3.0)
+--- a/src/game/remote_seq.rs
++++ b/src/game/remote_seq.rs
+@@ -55,3 +55,3 @@ pub(crate) fn places_into(game: &mut ClientGame<'_>, hit: &sunrise_gameplay_comm
+ pub(crate) fn use_block(game: &mut ClientGame<'_>, hit: sunrise_gameplay_common::game::Hit, look: (f32, f32), swing: bool) {
+-    let previous_hit = game.forced_hit.replace(hit);
++    let previous_hit = game.force_hit(Some(hit));
+     let animation = game.swing;
+@@ -61,3 +61,3 @@ pub(crate) fn use_block(game: &mut ClientGame<'_>, hit: sunrise_gameplay_common:
+     (game.yaw, game.pitch) = view;
+-    game.forced_hit = previous_hit;
++    game.force_hit(previous_hit);
+     if !swing {
+--- a/src/game/render.rs
++++ b/src/game/render.rs
+@@ -192,4 +192,4 @@ pub(super) fn shutdown(game: &mut ClientGame<'_>) {
+     rs(|r| *r = Rs::default());
++    game.set_fullbright(false);
+     if let Some(r) = game.client.renderer.0.as_mut() {
+-        r.fullbright = game.client.settings.extras.fullbright;
+         crate::game::sunset_atmosphere_renderer::release(r);
+@@ -769,3 +769,3 @@ fn xray(game: &mut ClientGame<'_>, mods: &[Module]) {
+         if want.is_some()
+-            && std::sync::Arc::as_ptr(&game.pack.context.hidden_states).cast::<u8>() as usize
++            && std::sync::Arc::as_ptr(&game.client.client_pack.context.mesh.hidden_states).cast::<u8>() as usize
+                 != XRAY_TABLE.load(Ordering::Relaxed)
+@@ -817,17 +817,10 @@ fn xray_hide(game: &mut ClientGame<'_>) {
+     let table: Arc<[bool]> = if table.contains(&true) { table.into() } else { Arc::from([]) };
+-    if table != game.pack.context.hidden_states {
+-        let old = &game.pack.context;
+-        game.pack.context = Arc::new(sunrise_client_lib::streaming::WorkerContext {
+-            assets: old.assets.clone(),
+-            render: old.render.clone(),
+-            tables: old.tables.clone(),
+-            biomes: old.biomes.clone(),
+-            light: old.light.clone(),
+-            hidden_states: table,
+-            part_tables: old.part_tables.clone(),
+-        });
++    if table != game.client.client_pack.context.mesh.hidden_states {
++        let mut context = (*game.client.client_pack.context).clone();
++        context.mesh.hidden_states = table;
++        game.client.client_pack.context = Arc::new(context);
+         let context = game.worker_context();
+-        game.client.streaming.reload_resources(&mut game.world, context);
++        game.client.streaming.reload_resources(&mut game.common.world, context);
+     }
+-    XRAY_TABLE.store(Arc::as_ptr(&game.pack.context.hidden_states).cast::<u8>() as usize, Ordering::Relaxed);
++    XRAY_TABLE.store(Arc::as_ptr(&game.client.client_pack.context.mesh.hidden_states).cast::<u8>() as usize, Ordering::Relaxed);
+ }
+--- a/src/game/runtime_combat.rs
++++ b/src/game/runtime_combat.rs
+@@ -160,3 +160,3 @@ impl AttackGuard {
+         if !super::sunset_antibot::current(self.token) { return false; }
+-        let Some(mob) = game.entities.mobs.iter().find(|m| m.id == self.token.id && m.alive() && !m.removed) else { return false; };
++        let Some(mob) = game.entities.mobs.iter().find(|m| m.core.id == self.token.id && m.alive() && !m.removed) else { return false; };
+         let Some(source) = self.source else { return true; };
+@@ -173,5 +173,5 @@ impl AttackGuard {
+         match source {
+-            AttackSource::KillAura => super::sunset_aura::eligible(game, &m, mob.id),
++            AttackSource::KillAura => super::sunset_aura::eligible(game, &m, mob.core.id),
+             AttackSource::TriggerBot => wanted(&m, kind_of(mob), &mob.kind.id)
+-                && game.mob_hit().is_some_and(|(index, distance, _)| game.entities.mobs[index].id == mob.id && game.before_block(distance)),
++                && game.mob_hit().is_some_and(|(index, distance, _)| game.entities.mobs[index].core.id == mob.core.id && game.before_block(distance)),
+             AttackSource::TriggerReach => wanted(&m, kind_of(mob), &mob.kind.id),
+@@ -283,3 +283,3 @@ pub(super) fn crit_click(game: &mut ClientGame<'_>) -> Option<bool> {
+     let projectile = game.redirectable_hit().is_some_and(|(_, d)| d <= distance);
+-    let object = game.remote_object_hit(true).is_some_and(|hit| hit.distance < distance);
++    let object = game.remote_object_hit().is_some_and(|hit| hit.distance < distance);
+     if projectile || object || !game.before_block(distance) {
+@@ -288,3 +288,3 @@ pub(super) fn crit_click(game: &mut ClientGame<'_>) -> Option<bool> {
+     // Critical as it is, with no sprint for the server to see: the game's own hit, this tick.
+-    let id = game.entities.mobs[i].id;
++    let id = game.entities.mobs[i].core.id;
+     if matches!(crit_plan(game, &m, id)?, Crit::Now) && !game.player.as_ref().is_some_and(|p| p.sprinting) {
+@@ -429,3 +429,3 @@ fn strike_now(game: &mut ClientGame<'_>, guard: AttackGuard) {
+     // Gone since the hit was decided: the id may be someone else's by now. Fake Player's is no one's on the server.
+-    if !game.entities.mobs.iter().any(|m| m.id == id && m.alive() && !m.removed) || super::sunset_parity::fake(id) {
++    if !game.entities.mobs.iter().any(|m| m.core.id == id && m.alive() && !m.removed) || super::sunset_parity::fake(id) {
+         return;
+@@ -691,3 +691,3 @@ pub(super) fn trigger_bot(game: &mut ClientGame<'_>, m: &Module, crits: bool) {
+     let reach = game.mob_hit().is_none().then(|| super::sunset_melee::reach_trigger(game)).flatten();
+-    let Some(i) = game.mob_hit().map(|(i, ..)| i).or_else(|| reach.and_then(|id| game.entities.mobs.iter().position(|t| t.id == id))) else {
++    let Some(i) = game.mob_hit().map(|(i, ..)| i).or_else(|| reach.and_then(|id| game.entities.mobs.iter().position(|t| t.core.id == id))) else {
+         with(|s| s.trigger_missed = None);
+@@ -696,3 +696,3 @@ pub(super) fn trigger_bot(game: &mut ClientGame<'_>, m: &Module, crits: bool) {
+     let mob = &game.entities.mobs[i];
+-    let (id, kind) = (mob.id, kind_of(mob));
++    let (id, kind) = (mob.core.id, kind_of(mob));
+     let want = wanted(m, kind, &mob.kind.id);
+@@ -769,3 +769,3 @@ fn trigger_sticky_elsewhere(game: &ClientGame<'_>, m: &Module, id: u32) -> bool
+     let here = game.player.as_ref().map(|p| [p.position.x, p.position.y, p.position.z]);
+-    let held = super::sunset_antibot::current(locked) && game.entities.mobs.iter().find(|mob| mob.id == locked.id).is_some_and(|mob| {
++    let held = super::sunset_antibot::current(locked) && game.entities.mobs.iter().find(|mob| mob.core.id == locked.id).is_some_and(|mob| {
+         mob.health > 0.0
+@@ -773,3 +773,3 @@ fn trigger_sticky_elsewhere(game: &ClientGame<'_>, m: &Module, id: u32) -> bool
+             && wanted(m, kind_of(mob), &mob.kind.id)
+-            && here.is_some_and(|h| super::sunset_util::dist(h, [mob.position.x, mob.position.y, mob.position.z]) <= m.n("Sticky range"))
++            && here.is_some_and(|h| super::sunset_util::dist(h, [mob.core.position.x, mob.core.position.y, mob.core.position.z]) <= m.n("Sticky range"))
+     });
+--- a/src/game/runtime_commands.rs
++++ b/src/game/runtime_commands.rs
+@@ -140,3 +140,7 @@ pub(super) fn native_held_input(game: &ClientGame<'_>) -> (std::collections::Has
+     let options = [game.client.settings.toggle_crouch, game.client.settings.toggle_sprint, game.client.settings.toggle_attack, game.client.settings.toggle_use];
+-    let toggles = std::array::from_fn(|i| (options[i] || game.toggles.is_down(i)).then(|| game.toggles.is_down(i)));
++    let toggles = std::array::from_fn(|i| {
++        // Attack and use hold no source of their own: their mapping's state is a mouse's, a pad's or a finger's.
++        let down = if i < 2 { game.client.vanilla_mappings.toggle_state(i).is_down } else { crate::game::sunset_starling::natively_down(game, i - 2) };
++        (options[i] || down).then_some(down)
++    });
+     let mut held = mapped_input(&game.client.settings.keys, &game.client.physical_keys, &game.client.physical_buttons, toggles);
+@@ -144,6 +148,3 @@ pub(super) fn native_held_input(game: &ClientGame<'_>) -> (std::collections::Has
+         ("key.right", KeyCode::KeyD), ("key.jump", KeyCode::Space), ("key.sneak", KeyCode::ShiftLeft), ("key.sprint", KeyCode::ControlLeft)] {
+-        if game.client.pad.holds_action(mapping) { held.0.insert(key); }
+-    }
+-    for (mapping, button) in [("key.attack", MouseButton::Left), ("key.use", MouseButton::Right)] {
+-        if game.client.pad.holds_action(mapping) { held.1.insert(button); }
++        if game.pad_holds(mapping) { held.0.insert(key); }
+     }
+@@ -240,6 +241,7 @@ pub(super) fn all_off(game: &mut ClientGame<'_>) {
+     let spectator = game.spectator();
++    let creative = game.creative;
+     if let Some(p) = game.player.as_mut() {
+         if flying {
+-            p.flying = (game.creative && p.flying) || spectator;
+-            p.may_fly = game.creative || spectator;
++            p.flying = (creative && p.flying) || spectator;
++            p.may_fly = creative || spectator;
+             p.flying_speed = 0.05;
+@@ -261,4 +263,4 @@ pub(super) fn all_off(game: &mut ClientGame<'_>) {
+         }
+-        game.attack_down() = native_input.1.contains(&MouseButton::Left);
+-        game.use_down() = native_input.1.contains(&MouseButton::Right);
++        game.set_attack_down(native_input.1.contains(&MouseButton::Left));
++        game.set_use_down(native_input.1.contains(&MouseButton::Right));
+     }
+--- a/src/game/runtime_draw.rs
++++ b/src/game/runtime_draw.rs
+@@ -207,3 +207,3 @@ impl Canvas for Painter<'_, '_> {
+         let start = self.batch.vertices.len();
+-        super::sunset_hud_bars::plain(|| self.game.draw_item_model(self.batch, stack, x, y));
++        super::sunset_hud_bars::plain(|| self.game.draw_item_model(self.batch, stack, x, y, 0));
+         self.batch.scale_since(start, x, y, size / 16.0, size / 16.0);
+@@ -316,3 +316,3 @@ pub(super) fn paint(game: &ClientGame<'_>, batch: &mut HudBatch, shapes: &mut Ve
+                 let stack = sunrise_client_lib::items::ItemStack { item, count: 1, damage: 0, extra: None };
+-                super::sunset_hud_bars::plain(|| game.draw_item_model(batch, &stack, x, y));
++                super::sunset_hud_bars::plain(|| game.draw_item_model(batch, &stack, x, y, 0));
+                 batch.scale_since(start, x, y, size / 16.0, size / 16.0);
+--- a/src/game/runtime_hud.rs
++++ b/src/game/runtime_hud.rs
+@@ -238,3 +238,3 @@ pub(super) fn hud(game: &mut ClientGame<'_>, batch: &mut HudBatch, corners: &mut
+             if hud.b("FPS") {
+-                info.push(("FPS", format!("{} FPS", game.native_frame_rate().0)));
++                info.push(("FPS", format!("{} FPS", game.frames_per_second())));
+             }
+--- a/src/game/runtime_inventory.rs
++++ b/src/game/runtime_inventory.rs
+@@ -411,3 +411,3 @@ pub(super) fn middle_click(game: &mut ClientGame<'_>) {
+     if m.p("Item") == "Friend" {
+-        let player = game.mob_hit().map(|(i, ..)| &game.entities.mobs[i]).filter(|mob| kind_of(mob) == Kind::Player).map(|mob| mob.id);
++        let player = game.mob_hit().map(|(i, ..)| &game.entities.mobs[i]).filter(|mob| kind_of(mob) == Kind::Player).map(|mob| mob.core.id);
+         if let Some(name) = player.and_then(|id| game.remote_player_name(id)).map(str::to_owned) {
+--- a/src/game/runtime_movement.rs
++++ b/src/game/runtime_movement.rs
+@@ -173,3 +173,3 @@ pub(super) fn flight_post(game: &mut ClientGame<'_>, m: Option<&Module>, jump: b
+     let paused = with(|s| fly_paused(&mut s.fly_setback));
+-    let Some(p) = game.player.as_mut() else {
++    let Some(p) = game.common.player.as_mut() else {
+         return;
+@@ -191,3 +191,3 @@ pub(super) fn flight_post(game: &mut ClientGame<'_>, m: Option<&Module>, jump: b
+     }
+-    game.yaw = last_yaw;
++    game.common.yaw = last_yaw;
+     let speed = m.n("Speed");
+@@ -378,3 +378,3 @@ fn legacy_speed_move(game: &mut ClientGame<'_>, m: &Module, item_scale: f64) ->
+     let speed_level = game.potions.effects.amplifier("speed").map(|a| a.max(0) as u32);
+-    let p = game.player.as_mut()?;
++    let p = game.common.player.as_mut()?;
+     let native_speed = p.attribute("minecraft:movement_speed").ok()?;
+@@ -382,3 +382,3 @@ fn legacy_speed_move(game: &mut ClientGame<'_>, m: &Module, item_scale: f64) ->
+     let frame = super::sunset_legacy_speed::Frame {
+-        tick: game.ticks,
++        tick: game.common.ticks,
+         position: [p.position.x, p.position.z],
+@@ -512,3 +512,3 @@ fn grim_collide(game: &mut ClientGame<'_>, m: &Module) {
+         .iter()
+-        .filter(|e| e.alive() && !e.removed && Some(e.id) != own && e.kind.id != "minecraft:armor_stand")
++        .filter(|e| e.alive() && !e.removed && Some(e.core.id) != own && e.kind.id != "minecraft:armor_stand")
+         .filter(|e| {
+@@ -785,8 +785,8 @@ fn entity_push(game: &ClientGame<'_>) -> [f64; 2] {
+     for m in &game.entities.mobs {
+-        if Some(m.id) == own
++        if Some(m.core.id) == own
+             || !m.alive()
+             || m.species() == sunrise_client_lib::mobs::Species::Bat
+-            || game.riding.is_some_and(|v| v == m.id || m.extra.mount == Some(v))
++            || game.riding.is_some_and(|v| v == m.core.id || m.extra.mount == Some(v))
+             || !m.bounds().intersects(bounds)
+-            || !sunrise_client_lib::scoreboard::pushable_by(game.mob_team(m.id), team, true)
++            || !sunrise_client_lib::scoreboard::pushable_by(game.mob_team(m.core.id), team, true)
+         {
+@@ -794,3 +794,3 @@ fn entity_push(game: &ClientGame<'_>) -> [f64; 2] {
+         }
+-        let (mut xa, mut za) = (m.position.x - p.position.x, m.position.z - p.position.z);
++        let (mut xa, mut za) = (m.core.position.x - p.position.x, m.core.position.z - p.position.z);
+         let dd = xa.abs().max(za.abs());
+@@ -800,3 +800,3 @@ fn entity_push(game: &ClientGame<'_>) -> [f64; 2] {
+         let dd = dd.sqrt();
+-        let pow = (1.0 / dd).min(1.0) * f64::from(0.05_f32);
++        let pow = (1.0_f64 / dd).min(1.0) * f64::from(0.05_f32);
+         xa = xa / dd * pow;
+--- a/src/game/runtime_overlays.rs
++++ b/src/game/runtime_overlays.rs
+@@ -77,5 +77,5 @@ pub(super) fn world_overlays(game: &ClientGame<'_>, cam: &Camera, mods: &[Module
+             let at = [
+-                lerp(item.previous.x, item.position.x),
+-                lerp(item.previous.y, item.position.y),
+-                lerp(item.previous.z, item.position.z),
++                lerp(item.previous.x, item.core.position.x),
++                lerp(item.previous.y, item.core.position.y),
++                lerp(item.previous.z, item.core.position.z),
+             ];
+@@ -330,3 +330,3 @@ fn entity_overlays(game: &ClientGame<'_>, cam: &Camera, mods: [Option<&Module>;
+     for (i, mob) in game.entities.mobs.iter().enumerate() {
+-        if !mob.alive() || mob.removed || Some(mob.id) == own {
++        if !mob.alive() || mob.removed || Some(mob.core.id) == own {
+             continue;
+@@ -336,5 +336,5 @@ fn entity_overlays(game: &ClientGame<'_>, cam: &Camera, mods: [Option<&Module>;
+         let off = [
+-            lerp(mob.previous.x, mob.position.x) - mob.position.x,
+-            lerp(mob.previous.y, mob.position.y) - mob.position.y,
+-            lerp(mob.previous.z, mob.position.z) - mob.position.z,
++            lerp(mob.previous.x, mob.core.position.x) - mob.core.position.x,
++            lerp(mob.previous.y, mob.core.position.y) - mob.core.position.y,
++            lerp(mob.previous.z, mob.core.position.z) - mob.core.position.z,
+         ];
+@@ -363,3 +363,3 @@ fn entity_overlays(game: &ClientGame<'_>, cam: &Camera, mods: [Option<&Module>;
+         let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+-        let friend = || kind == Kind::Player && is_friend(&friends, &names, mob.id);
++        let friend = || kind == Kind::Player && is_friend(&friends, &names, mob.core.id);
+         if let Some(l) = &esp
+@@ -376,3 +376,3 @@ fn entity_overlays(game: &ClientGame<'_>, cam: &Camera, mods: [Option<&Module>;
+             let col = match &murderer {
+-                Some(c) if kind == Kind::Player && super::sunset_murder::suspect(mob.id) => faded(*c, d, l.fade),
++                Some(c) if kind == Kind::Player && super::sunset_murder::suspect(mob.core.id) => faded(*c, d, l.fade),
+                 _ => col,
+@@ -435,3 +435,3 @@ fn entity_overlays(game: &ClientGame<'_>, cam: &Camera, mods: [Option<&Module>;
+             if kind == Kind::Player {
+-                tagged.push((mob.id, [x, y - 2.0]));
++                tagged.push((mob.core.id, [x, y - 2.0]));
+             }
+@@ -455,3 +455,3 @@ fn entity_overlays(game: &ClientGame<'_>, cam: &Camera, mods: [Option<&Module>;
+             }
+-            let popped = if show_pops { super::sunset_effects::pops(mob.id) } else { 0 };
++            let popped = if show_pops { super::sunset_effects::pops(mob.core.id) } else { 0 };
+             if popped > 0 {
+@@ -502,3 +502,3 @@ pub(super) fn trajectory(game: &ClientGame<'_>, cam: &Camera, m: &Module, out: &
+             .filter(|p| p.kind == sunrise_client_lib::projectiles::ProjectileKind::EnderPearl && !p.stuck)
+-            .map(|p| p.id)
++            .map(|p| p.core.id)
+             .collect();
+--- a/src/game/runtime_tick.rs
++++ b/src/game/runtime_tick.rs
+@@ -429,8 +429,3 @@ fn module_tick(game: &mut ClientGame<'_>) {
+ 
+-    // Fullbright: the renderer's own fullbright, while on or while the
+-    // player's own extra is.
+-    let fullbright = get("Fullbright").is_some() || game.client.settings.extras.fullbright;
+-    if let Some(r) = game.client.renderer.0.as_mut() {
+-        r.fullbright = fullbright;
+-    }
++    game.set_fullbright(get("Fullbright").is_some());
+ 
+@@ -483,3 +478,2 @@ fn module_tick(game: &mut ClientGame<'_>) {
+         let wait = m.n("Cooldown (ticks)") as u32;
+-        game.destroy_delay = game.destroy_delay.min(wait);
+         crate::game::client_side::remote_client::sunset_remote::clear_destroy_delay(game, wait);
+@@ -525,3 +519,3 @@ fn module_tick(game: &mut ClientGame<'_>) {
+ 
+-    if let Some(p) = game.player.as_mut() {
++    if let Some(p) = game.common.player.as_mut() {
+         // Behind a screen, Flight's Abilities mode flies by hand at its speed, as creative flight does (about 11 blocks
+@@ -565,3 +559,3 @@ fn module_tick(game: &mut ClientGame<'_>) {
+         if let Some(e) = get("Elytra Fly")
+-            && game.armor[1].as_ref().is_some_and(|s| s.item.ends_with("elytra"))
++            && game.common.armor[1].as_ref().is_some_and(|s| s.item.ends_with("elytra"))
+             && !(e.b("Stop in water") && p.fluids.was_touching_water)
+@@ -602,4 +596,4 @@ fn module_tick(game: &mut ClientGame<'_>) {
+         if let Some(m) = get("Slippy").filter(|_| p.ground.on_ground && dir.is_none()) {
+-            let under = game.world.block(p.position.x.floor() as i32, (p.position.y - 0.5).floor() as i32, p.position.z.floor() as i32);
+-            let was = f64::from(game.res.facts().get(under).friction);
++            let under = game.common.world.block(p.position.x.floor() as i32, (p.position.y - 0.5).floor() as i32, p.position.z.floor() as i32);
++            let was = f64::from(game.common.res.facts().get(under).friction);
+             if was > 0.0 {
+@@ -614,4 +608,4 @@ fn module_tick(game: &mut ClientGame<'_>) {
+             let feet = [p.position.x.floor() as i32, (p.position.y - 0.05).floor() as i32, p.position.z.floor() as i32];
+-            let below = game.world.block(feet[0], feet[1], feet[2]);
+-            let f = game.res.facts().get(below);
++            let below = game.common.world.block(feet[0], feet[1], feet[2]);
++            let f = game.common.res.facts().get(below);
+             let name = super::sunset_util::short(&f.name);
+--- a/src/game/runtime_world.rs
++++ b/src/game/runtime_world.rs
+@@ -255,4 +255,4 @@ pub(super) fn track_logouts(game: &ClientGame<'_>, m: &Module) {
+     for (id, name) in game.remote_player_names() {
+-        if let Some(mob) = game.entities.mobs.iter().find(|mob| mob.id == id) {
+-            seen.push((name, [mob.position.x, mob.position.y, mob.position.z], dim.clone()));
++        if let Some(mob) = game.entities.mobs.iter().find(|mob| mob.core.id == id) {
++            seen.push((name, [mob.core.position.x, mob.core.position.y, mob.core.position.z], dim.clone()));
+         }
+--- a/src/game/scaffold_bridge.rs
++++ b/src/game/scaffold_bridge.rs
+@@ -310,3 +310,3 @@ fn godbridge(game: &mut ClientGame<'_>, m: &Module, b: &mut Bridge) {
+     }
+-    game.set_use_down(false);
++    crate::game::sunset_starling::suspend(game, 1);
+     b.took = true;
+@@ -367,3 +367,3 @@ pub(super) fn post_tick(game: &mut ClientGame<'_>) {
+     }
+-    game.use_down() = game.client.physical_buttons.contains(&MouseButton::Right);
++    crate::game::sunset_starling::let_go(game, 1);
+ }
+--- a/src/game/scaffold_normal.rs
++++ b/src/game/scaffold_normal.rs
+@@ -740,3 +740,3 @@ fn click(game: &mut ClientGame<'_>, n: &mut Normal, click: Click, slot: usize, r
+     n.slot_used = Some(slot);
+-    game.forced_hit = Some(hit);
++    game.force_hit(Some(hit));
+     crate::game::client_side::remote_client::sunset_remote::press_use(game);
+@@ -744,3 +744,3 @@ fn click(game: &mut ClientGame<'_>, n: &mut Normal, click: Click, slot: usize, r
+     if game.use_down() {
+-        game.set_use_down(false);
++        crate::game::sunset_starling::suspend(game, 1);
+         n.right_taken = true;
+@@ -1144,3 +1144,3 @@ pub(super) fn post_tick(game: &mut ClientGame<'_>) {
+     if forced {
+-        game.forced_hit = None;
++        game.force_hit(None);
+     }
+@@ -1167,3 +1167,3 @@ pub(super) fn post_tick(game: &mut ClientGame<'_>) {
+     if right {
+-        game.use_down() = game.client.physical_buttons.contains(&MouseButton::Right);
++        crate::game::sunset_starling::let_go(game, 1);
+     }
+--- a/src/game/scaffold_telly.rs
++++ b/src/game/scaffold_telly.rs
+@@ -119,2 +119,3 @@ fn back_yaws(mode: &str, walk: f32) -> [f32; 4] {
+ mod native {
++    use crate::game::sunset_starling::prelude::*;
+     use crate::game::client_side::remote_client::sunset_remote as remote;
+@@ -203,5 +204,16 @@ mod native {
+         let entities = game.entity_collisions(sunrise_gameplay_common::game::collision_source::Mover::Player);
+-        let Some(player) = game.player.as_mut() else {
++        let side_server = game.game_side_client();
++        let Some(player) = game.common.player.as_mut() else {
+             return false;
+         };
++        let side = sunrise_gameplay_common::game_side!(
++            game.common,
++            side_server,
++            match &game.client.remote {
++                Some(remote) => &remote.features,
++                None => sunrise_gameplay_common::game::tables::default_client_features(),
++            },
++            game.client.remote.as_ref().and_then(|remote| remote.tags.as_ref())
++        );
++        let tag_items = game.common.server_items.as_deref().unwrap_or_else(|| game.common.res.items());
+         let mut at = player.position;
+@@ -210,14 +222,14 @@ mod native {
+         sunrise_client_lib::motion::MotionWorld {
+-            side: &game_side!(game),
++            side: &side,
+             entities: &entities,
+             player,
+-            scene: &mut game.world,
+-            assets: &game.pack.assets,
+-            collision_binding: game.collision,
+-            resources: game.motion,
+-            health: &game.health_resources,
+-            loop_context: &game.loop_context,
+-            damage_hooks: &game.damage_hooks,
+-            tag_items: Some(world_items!(game)),
+-            block_registries: Some(&game.pack.block_registries),
++            scene: &mut game.common.world,
++            assets: &game.common.pack.assets,
++            collision_binding: game.common.collision,
++            resources: game.common.motion,
++            health: &game.common.health_resources,
++            loop_context: &game.common.loop_context,
++            damage_hooks: &game.common.damage_hooks,
++            tag_items: Some(tag_items),
++            block_registries: Some(&game.common.pack.block_registries),
+         }
+--- a/src/game/server_scan.rs
++++ b/src/game/server_scan.rs
+@@ -7,4 +7,5 @@ use super::sunset_server_scan_signatures::{self as signatures, Kind, Match, Stre
+ use crate::game::sunset_packets::{self as packets, ScanEvent};
++use sunrise_core::vanilla_bytes::Writer;
+ use sunrise_protocol::{
+-    buf::{Reader, Writer},
++    buf::Reader,
+     packets::play::Serverbound as S,
+--- a/src/game/sound_detector.rs
++++ b/src/game/sound_detector.rs
+@@ -245,3 +245,3 @@ fn hear(game: &ClientGame<'_>, packets: Vec<C>) -> Vec<Heard> {
+     let player = |id: u32| (Some(id) != me).then(|| game.remote_player_name(id).map(str::to_owned)).flatten();
+-    let mob_at = |id: u32| game.entities.mobs.iter().find(|x| x.id == id).map(|x| [x.position.x, x.position.y, x.position.z]);
++    let mob_at = |id: u32| game.entities.mobs.iter().find(|x| x.core.id == id).map(|x| [x.core.position.x, x.core.position.y, x.core.position.z]);
+     let mut out = Vec::new();
+@@ -358,7 +358,7 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+         let mut mob_near = f64::MAX;
+-        for x in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && Some(x.id) != me) {
+-            let e = dist([x.position.x, x.position.y, x.position.z], h.at);
++        for x in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && Some(x.core.id) != me) {
++            let e = dist([x.core.position.x, x.core.position.y, x.core.position.z], h.at);
+             if x.kind.id == "minecraft:player" {
+                 player_distance = player_distance.min(e);
+-                if e <= 4.0 && player_near.as_ref().is_none_or(|(b, _)| e < *b) && let Some(name) = game.remote_player_name(x.id) {
++                if e <= 4.0 && player_near.as_ref().is_none_or(|(b, _)| e < *b) && let Some(name) = game.remote_player_name(x.core.id) {
+                     player_near = Some((e, name.to_owned()));
+--- a/src/game/swap_keys.rs
++++ b/src/game/swap_keys.rs
+@@ -258,6 +258,6 @@ fn note_swings(game: &ClientGame<'_>) {
+     st(|s| {
+-        s.swings.retain(|(id, _, _)| game.entities.mobs.iter().any(|m| m.id == *id));
++        s.swings.retain(|(id, _, _)| game.entities.mobs.iter().any(|m| m.core.id == *id));
+         for mob in game.entities.mobs.iter().filter(|m| m.kind.id == "minecraft:player") {
+             let anim = mob.anim.attack_anim;
+-            match s.swings.iter_mut().find(|(id, _, _)| *id == mob.id) {
++            match s.swings.iter_mut().find(|(id, _, _)| *id == mob.core.id) {
+                 Some((_, at, was)) => {
+@@ -268,3 +268,3 @@ fn note_swings(game: &ClientGame<'_>) {
+                 }
+-                None => s.swings.push((mob.id, 0, anim)),
++                None => s.swings.push((mob.core.id, 0, anim)),
+             }
+@@ -313,3 +313,3 @@ fn block_hit(game: &ClientGame<'_>, m: &Module) -> Option<bool> {
+             let me = [p.position.x, p.position.y, p.position.z];
+-            let near = game.entities.mobs.iter().any(|t| util::player_enemy(game, t) && util::dist(me, [t.position.x, t.position.y, t.position.z]) <= 6.0);
++            let near = game.entities.mobs.iter().any(|t| util::player_enemy(game, t) && util::dist(me, [t.core.position.x, t.core.position.y, t.core.position.z]) <= 6.0);
+             let ping = if m.b("Include ping") { crate::game::client_side::remote_client::sunset_combat_remote::latency(game).unwrap_or(0) } else { 0 };
+@@ -369,3 +369,3 @@ fn block(game: &mut ClientGame<'_>, m: &Module, busy: bool) -> Option<bool> {
+         .filter(|t| {
+-            let to = [t.position.x - eye[0], t.position.y + 0.9 - eye[1], t.position.z - eye[2]];
++            let to = [t.core.position.x - eye[0], t.core.position.y + 0.9 - eye[1], t.core.position.z - eye[2]];
+             let len = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-9);
+@@ -374,4 +374,4 @@ fn block(game: &mut ClientGame<'_>, m: &Module, busy: bool) -> Option<bool> {
+         })
+-        .min_by(|a, b| util::dist(me, [a.position.x, a.position.y, a.position.z]).total_cmp(&util::dist(me, [b.position.x, b.position.y, b.position.z])))?;
+-    let away = util::dist(me, [target.position.x, target.position.y, target.position.z]);
++        .min_by(|a, b| util::dist(me, [a.core.position.x, a.core.position.y, a.core.position.z]).total_cmp(&util::dist(me, [b.core.position.x, b.core.position.y, b.core.position.z])))?;
++    let away = util::dist(me, [target.core.position.x, target.core.position.y, target.core.position.z]);
+     if away > m.n("Target distance") {
+@@ -391,7 +391,7 @@ fn block(game: &mut ClientGame<'_>, m: &Module, busy: bool) -> Option<bool> {
+     // Their sword charged again (a little early, by the correction), and coming at you or within 3 blocks.
+-    let swung = st(|s| s.swings.iter().find(|(id, _, _)| *id == target.id).map_or(0, |(_, at, _)| *at));
++    let swung = st(|s| s.swings.iter().find(|(id, _, _)| *id == target.core.id).map_or(0, |(_, at, _)| *at));
+     let ready = (game.ticks.saturating_sub(swung)) as f64 * 50.0 >= 625.0 * (0.94 - m.n("Sword cooldown correction (%)") / 100.0);
+-    let motion = [target.position.x - target.previous.x, target.position.y - target.previous.y, target.position.z - target.previous.z];
++    let motion = [target.core.position.x - target.previous.x, target.core.position.y - target.previous.y, target.core.position.z - target.previous.z];
+     let speed = (motion[0] * motion[0] + motion[1] * motion[1] + motion[2] * motion[2]).sqrt();
+-    let to_me = [me[0] - target.position.x, me[1] - target.position.y, me[2] - target.position.z];
++    let to_me = [me[0] - target.core.position.x, me[1] - target.core.position.y, me[2] - target.core.position.z];
+     let coming = speed >= m.n("Movement threshold") / 10.0 && (0..3).map(|i| motion[i] * to_me[i]).sum::<f64>() > 0.0;
+@@ -438,6 +438,6 @@ fn double_hand(game: &mut ClientGame<'_>, busy: bool) -> bool {
+         .filter(|t| util::player_enemy(game, t))
+-        .map(|t| (t, util::dist(me, [t.position.x, t.position.y, t.position.z])))
++        .map(|t| (t, util::dist(me, [t.core.position.x, t.core.position.y, t.core.position.z])))
+         .filter(|(_, d)| *d <= 10.0)
+         .min_by(|a, b| a.1.total_cmp(&b.1))
+-        .map(|(t, _)| (t.id, [t.position.x, t.position.y, t.position.z], t.extra.sunset_main_hand(), t.fall_distance));
++        .map(|(t, _)| (t.core.id, [t.core.position.x, t.core.position.y, t.core.position.z], t.extra.sunset_main_hand(), t.fall_distance));
+     let pearl = thrown && on("pearl");
+--- a/src/game/tab_marks.rs
++++ b/src/game/tab_marks.rs
+@@ -28,3 +28,3 @@ pub fn apply(game: &mut crate::game::ClientGame<'_>, running: bool) {
+     *LOCAL_BOARD.lock().unwrap_or_else(|e| e.into_inner()) = None;
+-    let board = &game.score.board;
++    let board = &game.common.score.board;
+     for (uuid, p) in r.tab_players.iter_mut() {
+--- a/src/game/target_strafe.rs
++++ b/src/game/target_strafe.rs
+@@ -40,3 +40,3 @@ pub(super) fn direction(game: &ClientGame<'_>, m: &Module, speed_on: bool) -> Op
+     let id = super::sunset_aura::target_id()?;
+-    let target = game.entities.mobs.iter().find(|t| t.id == id && t.alive() && !t.removed)?;
++    let target = game.entities.mobs.iter().find(|t| t.core.id == id && t.alive() && !t.removed)?;
+     let p = game.player.as_ref()?;
+@@ -66,3 +66,3 @@ pub(super) fn direction(game: &ClientGame<'_>, m: &Module, speed_on: bool) -> Op
+     let here = [p.position.x, p.position.z];
+-    let centre = [target.position.x, target.position.z];
++    let centre = [target.core.position.x, target.core.position.z];
+     let step = (p.position.x - game.previous_position.x).hypot(p.position.z - game.previous_position.z).clamp(0.1, 1.5);
+--- a/src/game/throws.rs
++++ b/src/game/throws.rs
+@@ -421,4 +421,4 @@ fn track(game: &ClientGame<'_>) {
+         .iter()
+-        .filter(|p| p.id != 0 && !p.stuck)
+-        .filter_map(|p| tracked(&p.kind).map(|item| (p.id, item, [p.position.x, p.position.y, p.position.z])))
++        .filter(|p| p.core.id != 0 && !p.stuck)
++        .filter_map(|p| tracked(&p.kind).map(|item| (p.core.id, item, [p.core.position.x, p.core.position.y, p.core.position.z])))
+         .collect();
+@@ -457,3 +457,3 @@ fn thrower<'a>(game: &'a ClientGame<'_>, s: &Seen) -> Option<&'a sunrise_client_
+     match owner_of(s.id) {
+-        Some(o) => game.entities.mobs.iter().find(|m| m.id == o && Some(m.id) != me),
++        Some(o) => game.entities.mobs.iter().find(|m| m.core.id == o && Some(m.core.id) != me),
+         None if !s.near_me => game
+@@ -461,4 +461,4 @@ fn thrower<'a>(game: &'a ClientGame<'_>, s: &Seen) -> Option<&'a sunrise_client_
+             .iter()
+-            .filter(|m| m.kind.id == "minecraft:player" && Some(m.id) != me && m.alive() && !m.removed)
+-            .map(|m| (util::dist([m.position.x, m.position.y + 1.5, m.position.z], s.first), m))
++            .filter(|m| m.kind.id == "minecraft:player" && Some(m.core.id) != me && m.alive() && !m.removed)
++            .map(|m| (util::dist([m.core.position.x, m.core.position.y + 1.5, m.core.position.z], s.first), m))
+             .filter(|(d, _)| *d <= 3.0)
+@@ -481,3 +481,3 @@ pub(super) fn enemy_thrower(game: &ClientGame<'_>, id: u32) -> Option<u32> {
+     }
+-    thrower(game, &s).filter(|by| util::player_enemy(game, by)).map(|by| by.id)
++    thrower(game, &s).filter(|by| util::player_enemy(game, by)).map(|by| by.core.id)
+ }
+@@ -527,4 +527,4 @@ pub(super) fn pearl_flight(game: &ClientGame<'_>, mut pos: [f64; 3], mut vel: [f
+ pub(super) fn pearl_landing(game: &ClientGame<'_>, id: u32, max: u32, keep: bool) -> Option<Flight> {
+-    let p = game.entities.projectiles.iter().find(|p| p.id == id && !p.stuck)?;
+-    pearl_flight(game, [p.position.x, p.position.y, p.position.z], [p.velocity.x, p.velocity.y, p.velocity.z], max, keep)
++    let p = game.entities.projectiles.iter().find(|p| p.core.id == id && !p.stuck)?;
++    pearl_flight(game, [p.core.position.x, p.core.position.y, p.core.position.z], [p.core.velocity.x, p.core.velocity.y, p.core.velocity.z], max, keep)
+ }
+@@ -961,6 +961,6 @@ fn bomb_target(game: &ClientGame<'_>, m: &Module) -> Option<u32> {
+         .iter()
+-        .filter(|t| t.alive() && !t.removed && Some(t.id) != own && game.riding != Some(t.id) && t.kind.id != "minecraft:armor_stand")
++        .filter(|t| t.alive() && !t.removed && Some(t.core.id) != own && game.riding != Some(t.core.id) && t.kind.id != "minecraft:armor_stand")
+         .filter(|t| if t.kind.id == "minecraft:player" {
+-            !bomb_friend(game, t.id) && !super::sunset_parity::fake(t.id)
+-                && crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, t.id) != Some(3)
++            !bomb_friend(game, t.core.id) && !super::sunset_parity::fake(t.core.id)
++                && crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, t.core.id) != Some(3)
+         } else {
+@@ -969,4 +969,4 @@ fn bomb_target(game: &ClientGame<'_>, m: &Module) -> Option<u32> {
+         .filter_map(|t| {
+-            let d = (t.position.x - p.position.x).hypot(t.position.z - p.position.z);
+-            (d <= range).then_some((t.id, d))
++            let d = (t.core.position.x - p.position.x).hypot(t.core.position.z - p.position.z);
++            (d <= range).then_some((t.core.id, d))
+         })
+@@ -1009,3 +1009,3 @@ fn bomb_step(game: &mut ClientGame<'_>, m: &Module) -> bool {
+         };
+-        let armour = game.entities.mobs.iter().find(|t| t.id == id).map_or(0.0, |t| f64::from(game.sunset_worn_armor(t).0));
++        let armour = game.entities.mobs.iter().find(|t| t.core.id == id).map_or(0.0, |t| f64::from(game.sunset_worn_armor(t).0));
+         if bomb_mace(game, m, armour).is_none() {
+@@ -1029,3 +1029,3 @@ fn bomb_step(game: &mut ClientGame<'_>, m: &Module) -> bool {
+     };
+-    let target = game.entities.mobs.iter().find(|t| t.id == b.target && t.alive() && !t.removed).map(|t| {
++    let target = game.entities.mobs.iter().find(|t| t.core.id == b.target && t.alive() && !t.removed).map(|t| {
+         let bx = t.bounds();
+@@ -1510,6 +1510,6 @@ fn follow(game: &mut ClientGame<'_>, m: &Module) {
+             st(|t| t.followed.push(s.id));
+-            let Some(by) = enemy_thrower(game, s.id).and_then(|id| game.entities.mobs.iter().find(|x| x.id == id)) else {
++            let Some(by) = enemy_thrower(game, s.id).and_then(|id| game.entities.mobs.iter().find(|x| x.core.id == id)) else {
+                 continue;
+             };
+-            if util::dist(eye, [by.position.x, by.position.y, by.position.z]) > m.n("Thrower range") {
++            if util::dist(eye, [by.core.position.x, by.core.position.y, by.core.position.z]) > m.n("Thrower range") {
+                 continue;
+@@ -1687,5 +1687,5 @@ fn hit_charges(game: &mut ClientGame<'_>, m: &Module) {
+         .iter()
+-        .filter(|c| c.kind == ProjectileKind::WindCharge && c.id != 0 && !c.stuck)
+-        .filter(|c| seen.iter().find(|s| s.id == c.id).is_some_and(|s| !own(game, s)))
+-        .map(|c| (c.id, [c.position.x, c.position.y + 0.156_25, c.position.z], [c.velocity.x, c.velocity.y, c.velocity.z]))
++        .filter(|c| c.kind == ProjectileKind::WindCharge && c.core.id != 0 && !c.stuck)
++        .filter(|c| seen.iter().find(|s| s.id == c.core.id).is_some_and(|s| !own(game, s)))
++        .map(|c| (c.core.id, [c.core.position.x, c.core.position.y + 0.156_25, c.core.position.z], [c.core.velocity.x, c.core.velocity.y, c.core.velocity.z]))
+         .filter(|(_, at, _)| util::dist(feet, *at) <= 5.0)
+--- a/src/game/use_tracker.rs
++++ b/src/game/use_tracker.rs
+@@ -188,4 +188,4 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+         .iter()
+-        .filter(|x| x.kind.id == "minecraft:player" && x.alive() && !x.removed && Some(x.id) != me)
+-        .filter(|x| util::dist(here, [x.position.x, x.position.y, x.position.z]) <= range)
++        .filter(|x| x.kind.id == "minecraft:player" && x.alive() && !x.removed && Some(x.core.id) != me)
++        .filter(|x| util::dist(here, [x.core.position.x, x.core.position.y, x.core.position.z]) <= range)
+         .map(|x| {
+@@ -201,3 +201,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+             });
+-            (x.id, item.flatten())
++            (x.core.id, item.flatten())
+         })
+@@ -264,6 +264,6 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+             .iter()
+-            .filter(|p| !p.stuck && !potion_ids.contains(&p.id))
++            .filter(|p| !p.stuck && !potion_ids.contains(&p.core.id))
+             .filter_map(|p| {
+                 // A server's potions come as plain thrown items: the spawn said which they are.
+-                let known = owners.get(&p.id).copied();
++                let known = owners.get(&p.core.id).copied();
+                 let (g, pearl) = match (&p.kind, known) {
+@@ -277,5 +277,5 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+                 }
+-                let (at, ticks) = landing(game, [p.position.x, p.position.y, p.position.z], [p.velocity.x, p.velocity.y, p.velocity.z], g)?;
++                let (at, ticks) = landing(game, [p.core.position.x, p.core.position.y, p.core.position.z], [p.core.velocity.x, p.core.velocity.y, p.core.velocity.z], g)?;
+                 let who = owner.and_then(|o| game.remote_player_name(o).map(str::to_owned)).unwrap_or_default();
+-                Some((p.id, (at, ticks, who, pearl)))
++                Some((p.core.id, (at, ticks, who, pearl)))
+             }));
+@@ -295,6 +295,6 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+         // A throw is told once, from its third tick (its first speed can be off).
+-        s.seen.retain(|id, _| game.entities.projectiles.iter().any(|p| p.id == *id));
++        s.seen.retain(|id, _| game.entities.projectiles.iter().any(|p| p.core.id == *id));
+         s.told.retain(|id| s.seen.contains_key(id) || s.potions.contains_key(id));
+         for p in game.entities.projectiles.iter() {
+-            s.seen.entry(p.id).or_insert(now);
++            s.seen.entry(p.core.id).or_insert(now);
+         }
+@@ -345,7 +345,7 @@ pub(super) fn draw(game: &ClientGame<'_>, cam: &Camera, mods: &[Module], out: &m
+     };
+-    for x in game.entities.mobs.iter().filter(|x| players.contains_key(&x.id)) {
+-        let lines = label(&players[&x.id], super::sunset_effects::pops(x.id), m, now);
++    for x in game.entities.mobs.iter().filter(|x| players.contains_key(&x.core.id)) {
++        let lines = label(&players[&x.core.id], super::sunset_effects::pops(x.core.id), m, now);
+         let top = x.bounds().max_position().y + 0.9;
+         for (i, line) in lines.iter().enumerate() {
+-            if let Some([sx, sy]) = cam.project([x.position.x, top, x.position.z]) {
++            if let Some([sx, sy]) = cam.project([x.core.position.x, top, x.core.position.z]) {
+                 out.text(line, [sx - game.sunset_text_width(line) / 2.0, sy - 10.0 * (lines.len() - i) as f32], text);
+--- a/src/game/util.rs
++++ b/src/game/util.rs
+@@ -471,4 +471,4 @@ pub(super) fn mob_target(m: &sunrise_client_lib::mobs::Mob) -> Target {
+     Target {
+-        id: m.id,
+-        pos: [m.position.x, m.position.y, m.position.z],
++        id: m.core.id,
++        pos: [m.core.position.x, m.core.position.y, m.core.position.z],
+         prev: [m.previous.x, m.previous.y, m.previous.z],
+@@ -488,5 +488,5 @@ pub(super) fn other_players(game: &ClientGame<'_>) -> Vec<Target> {
+         .iter()
+-        .filter(|m| m.kind.id == "minecraft:player" && m.alive() && !m.removed && !super::sunset_antibot::blocked(m.id))
++        .filter(|m| m.kind.id == "minecraft:player" && m.alive() && !m.removed && !super::sunset_antibot::blocked(m.core.id))
+         .filter_map(|m| {
+-            let name = names.iter().find(|(i, _)| *i == m.id).map(|(_, n)| n.clone())?;
++            let name = names.iter().find(|(i, _)| *i == m.core.id).map(|(_, n)| n.clone())?;
+             if friends.iter().any(|f| f.eq_ignore_ascii_case(&name)) {
+@@ -501,3 +501,3 @@ pub(super) fn other_players(game: &ClientGame<'_>) -> Vec<Target> {
+ pub(super) fn player_enemy(game: &ClientGame<'_>, mob: &sunrise_client_lib::mobs::Mob) -> bool {
+-    matches!(crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.id), Some(0 | 2)) && hurtable(game, mob)
++    matches!(crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.core.id), Some(0 | 2)) && hurtable(game, mob)
+ }
+@@ -507,3 +507,3 @@ pub(super) fn player_enemy(game: &ClientGame<'_>, mob: &sunrise_client_lib::mobs
+ pub(super) fn blast_enemy(game: &ClientGame<'_>, mob: &sunrise_client_lib::mobs::Mob) -> bool {
+-    blast_mode(crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.id)) && hurtable(game, mob)
++    blast_mode(crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.core.id)) && hurtable(game, mob)
+ }
+@@ -519,5 +519,5 @@ fn hurtable(game: &ClientGame<'_>, mob: &sunrise_client_lib::mobs::Mob) -> bool
+         || mob.removed
+-        || Some(mob.id) == super::sunset::own_id(game)
+-        || game.riding == Some(mob.id)
+-        || super::sunset_antibot::blocked(mob.id)
++        || Some(mob.core.id) == super::sunset::own_id(game)
++        || game.riding == Some(mob.core.id)
++        || super::sunset_antibot::blocked(mob.core.id)
+     {
+@@ -525,3 +525,3 @@ fn hurtable(game: &ClientGame<'_>, mob: &sunrise_client_lib::mobs::Mob) -> bool
+     }
+-    let Some(name) = game.remote_player_name(mob.id) else {
++    let Some(name) = game.remote_player_name(mob.core.id) else {
+         return false;
+@@ -533,3 +533,3 @@ fn hurtable(game: &ClientGame<'_>, mob: &sunrise_client_lib::mobs::Mob) -> bool
+         game.score.board.players_team(&game.options.player_name()),
+-        game.mob_team(mob.id),
++        game.mob_team(mob.core.id),
+     )
+@@ -587,3 +587,3 @@ pub(super) fn name_into(game: &ClientGame<'_>, mob: &sunrise_client_lib::mobs::M
+     out.clear();
+-    if let Some(n) = game.remote_player_name(mob.id).or(mob.custom_name.as_deref()) {
++    if let Some(n) = game.remote_player_name(mob.core.id).or(mob.custom_name.as_deref()) {
+         out.push_str(n);
+@@ -615,5 +615,5 @@ pub(super) fn combat_eligible(game: &ClientGame<'_>, m: &Module, mob: &sunrise_c
+     if !mob.alive() || !mob.health.is_finite() || mob.removed
+-        || Some(mob.id) == super::sunset::own_id(game) || game.riding == Some(mob.id)
+-        || spared(game, m, mob.id, player)
+-        || (player && crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.id) == Some(3))
++        || Some(mob.core.id) == super::sunset::own_id(game) || game.riding == Some(mob.core.id)
++        || spared(game, m, mob.core.id, player)
++        || (player && crate::game::client_side::remote_client::sunset_combat_remote::player_mode(game, mob.core.id) == Some(3))
+     { return false; }
+@@ -624,3 +624,3 @@ pub(super) fn combat_eligible(game: &ClientGame<'_>, m: &Module, mob: &sunrise_c
+     { return false; }
+-    !player || !game.remote_player_name(mob.id).is_some_and(|name|
++    !player || !game.remote_player_name(mob.core.id).is_some_and(|name|
+         with(|s| s.friends.iter().any(|friend| friend.eq_ignore_ascii_case(name))))
+@@ -676,3 +676,3 @@ pub(super) fn world_hash(game: &ClientGame<'_>) -> Option<u64> {
+     let address = sunrise_client_lib::net::shown_address(&r.session.address);
+-    let name = if address == "local" { game.world_root.display().to_string() } else { address };
++    let name = game.client.integrated.as_ref().map_or(address, |world| world.save_folder.clone());
+     // FNV-1a.
+--- a/src/game/vanish.rs
++++ b/src/game/vanish.rs
+@@ -240,5 +240,5 @@ fn presence(game: &mut ClientGame<'_>, m: &Module) {
+         let me = super::sunset::own_id(game);
+-        for mob in game.entities.mobs.iter().filter(|x| x.kind.id == "minecraft:player" && x.invisible && x.alive() && !x.removed && Some(x.id) != me) {
+-            let d = super::sunset_util::dist(here, [mob.position.x, mob.position.y, mob.position.z]);
+-            if d <= m.n("Nearby range") && let Some(name) = game.remote_player_name(mob.id).filter(|n| watched(m, &server, n)) {
++        for mob in game.entities.mobs.iter().filter(|x| x.kind.id == "minecraft:player" && x.invisible && x.alive() && !x.removed && Some(x.core.id) != me) {
++            let d = super::sunset_util::dist(here, [mob.core.position.x, mob.core.position.y, mob.core.position.z]);
++            if d <= m.n("Nearby range") && let Some(name) = game.remote_player_name(mob.core.id).filter(|n| watched(m, &server, n)) {
+                 invisible.push((name.to_owned(), d));
+@@ -329,4 +329,4 @@ fn surroundings(game: &ClientGame<'_>) -> sc::Around {
+     let (attacker, projectile) = super::sunset_util::player_pos(game).map_or((false, false), |here| {
+-        let others = game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && Some(x.id) != me);
+-        let near = others.map(|x| (x.kind.id.as_str(), super::sunset_util::dist(here, [x.position.x, x.position.y, x.position.z])));
++        let others = game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && Some(x.core.id) != me);
++        let near = others.map(|x| (x.kind.id.as_str(), super::sunset_util::dist(here, [x.core.position.x, x.core.position.y, x.core.position.z])));
+         // Single player has no own id here; a player where you stand is you.
+@@ -384,3 +384,3 @@ fn staff_tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+     let near: Vec<String> = game.entities.mobs.iter().filter(|x| x.kind.id == "minecraft:player")
+-        .filter_map(|x| game.remote_player_name(x.id).map(str::to_owned)).collect();
++        .filter_map(|x| game.remote_player_name(x.core.id).map(str::to_owned)).collect();
+     let on = |n: &str| info.iter().any(|(i, ..)| i.eq_ignore_ascii_case(n)) || near.iter().any(|i| i.eq_ignore_ascii_case(n));
+--- a/src/game/villager_roller.rs
++++ b/src/game/villager_roller.rs
+@@ -99,3 +99,3 @@ fn pick(offers: &[(Vec<(String, u32)>, u32)], want: &[(String, u32)], max: u32)
+ fn villager_job(game: &ClientGame<'_>, id: u32) -> Option<String> {
+-    game.entities.mobs.iter().find(|m| m.id == id && !m.removed).map(|m| short(&m.extra.profession.id()).to_owned())
++    game.entities.mobs.iter().find(|m| m.core.id == id && !m.removed).map(|m| short(&m.extra.profession.id()).to_owned())
+ }
+@@ -173,3 +173,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, m: Option<&Module>) {
+             .filter(|v| v.kind.id == "minecraft:villager" && v.alive() && !v.removed)
+-            .map(|v| (util::dist(at, [v.position.x, v.position.y, v.position.z]), v.id))
++            .map(|v| (util::dist(at, [v.core.position.x, v.core.position.y, v.core.position.z]), v.core.id))
+             .filter(|(d, _)| *d <= 8.0)
+--- a/src/game/world.rs
++++ b/src/game/world.rs
+@@ -369,3 +369,3 @@ fn auto_breed(game: &mut ClientGame<'_>, m: &Module) {
+     let mut near: Vec<(f64, u32, [f64; 3], usize)> = Vec::new();
+-    for mob in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && !cooling(x.id) && listed(list, &x.kind.id)) {
++    for mob in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && !cooling(x.core.id) && listed(list, &x.kind.id)) {
+         let baby = mob.is_baby();
+@@ -385,3 +385,3 @@ fn auto_breed(game: &mut ClientGame<'_>, m: &Module) {
+         if let Some(slot) = slot.filter(|_| d <= m.n("Range")) {
+-            near.push((d, mob.id, at, slot));
++            near.push((d, mob.core.id, at, slot));
+         }
+@@ -427,4 +427,4 @@ fn auto_shearer(game: &mut ClientGame<'_>, m: &Module) {
+                 && !s.is_baby()
+-                && !cooling(s.id)
+-                && dist(game.eye_position().unwrap_or([0.0; 3]), [s.position.x, s.position.y, s.position.z]) <= range
++                && !cooling(s.core.id)
++                && dist(game.eye_position().unwrap_or([0.0; 3]), [s.core.position.x, s.core.position.y, s.core.position.z]) <= range
+         })
+@@ -451,3 +451,3 @@ fn auto_nametag(game: &mut ClientGame<'_>, m: &Module) {
+         .filter(|t| {
+-            let named = game.entities.mobs.iter().find(|x| x.id == t.id).is_some_and(|x| x.custom_name.is_some());
++            let named = game.entities.mobs.iter().find(|x| x.core.id == t.id).is_some_and(|x| x.custom_name.is_some());
+             !named || m.b("Renametag")
+@@ -471,3 +471,3 @@ fn auto_mount(game: &mut ClientGame<'_>, m: &Module) {
+     let eye = game.eye_position().unwrap_or([0.0; 3]);
+-    let saddled = |t: &Target| game.entities.mobs.iter().find(|x| x.id == t.id).is_some_and(|x| x.extra.saddled());
++    let saddled = |t: &Target| game.entities.mobs.iter().find(|x| x.core.id == t.id).is_some_and(|x| x.extra.saddled());
+     let pick = every_living(game).into_iter().find(|t| {
+@@ -506,4 +506,4 @@ fn flamethrower(game: &mut ClientGame<'_>, m: &Module) {
+             && listed(&list, &t.kind) != blacklist
+-            && (m.b("Target babies") || !game.entities.mobs.iter().find(|x| x.id == t.id).is_some_and(|x| x.is_baby()))
+-            && !game.entities.mobs.iter().find(|x| x.id == t.id).is_some_and(|x| x.is_on_fire())
++            && (m.b("Target babies") || !game.entities.mobs.iter().find(|x| x.core.id == t.id).is_some_and(|x| x.is_baby()))
++            && !game.entities.mobs.iter().find(|x| x.core.id == t.id).is_some_and(|x| x.is_on_fire())
+     });
+@@ -620,4 +620,4 @@ fn bow_aimbot(game: &mut ClientGame<'_>, m: &Module) {
+         .filter(|t| clear_line(game, centre(t), [i32::MIN; 3]))
+-        .filter(|t| m.b("Nametagged") || !game.entities.mobs.iter().find(|x| x.id == t.id).is_some_and(|x| x.custom_name.is_some()))
+-        .filter(|t| m.b("Babies") || !game.entities.mobs.iter().find(|x| x.id == t.id).is_some_and(|x| x.is_baby()))
++        .filter(|t| m.b("Nametagged") || !game.entities.mobs.iter().find(|x| x.core.id == t.id).is_some_and(|x| x.custom_name.is_some()))
++        .filter(|t| m.b("Babies") || !game.entities.mobs.iter().find(|x| x.core.id == t.id).is_some_and(|x| x.is_baby()))
+         .filter(|t| !(t.player && names.iter().any(|(i, n)| *i == t.id && friends.iter().any(|f| f.eq_ignore_ascii_case(n)))))
+--- a/src/game/world_parity.rs
++++ b/src/game/world_parity.rs
+@@ -112,3 +112,3 @@ fn enderman_look(game: &mut ClientGame<'_>, m: &Module) {
+     for e in game.entities.mobs.iter().filter(|x| x.alive() && !x.removed && short(&x.kind.id) == "enderman") {
+-        let head = [e.position.x, e.position.y + 2.55, e.position.z];
++        let head = [e.core.position.x, e.core.position.y + 2.55, e.core.position.z];
+         if !clear_line(game, head, [i32::MIN; 3]) {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -19,2 +19,3 @@ pub mod overlay;
+ pub mod particles;
++pub mod starling;
+ pub mod sync;
+--- a/src/mixins/combat_use.rs
++++ b/src/mixins/combat_use.rs
+@@ -8,2 +8,4 @@ fn sunset_combat_use(game: &mut crate::game::ClientGame<'_>) -> std::ops::Contro
+     use crate::game::sunset_combat_inventory as inventory;
++    use crate::game::sunset_starling::Adapter as _;
++    game.use_forced_hit();
+     if inventory::bursting() || crate::game::sunset_player::using_more() {
+@@ -21,3 +23,3 @@ fn sunset_combat_use(game: &mut crate::game::ClientGame<'_>) -> std::ops::Contro
+         game.use_delay = 4;
+-        game.remote_use_block(hand);
++        game.remote_use_block(hand, mod_api::InteractionAttempt::Press, None);
+         return std::ops::ControlFlow::Break(());
+--- a/src/mixins/durability_hook.rs
++++ b/src/mixins/durability_hook.rs
+@@ -7,2 +7,3 @@ fn sunset_item_durability(
+     y: f32,
++    seed: i32,
+ ) -> std::ops::ControlFlow<()> {
+@@ -10,3 +11,3 @@ fn sunset_item_durability(
+ 
+-    crate::game::sunset_hud_bars::item_model(game, batch, stack, x, y)
++    crate::game::sunset_hud_bars::item_model(game, batch, stack, x, y, seed)
+ }
+--- a/src/mixins/hand_item.rs
++++ b/src/mixins/hand_item.rs
+@@ -13,3 +13,3 @@ fn sunset_hand_item(this: &crate::game::ClientGame<'_>, state: &ItemRenderState,
+     // use but a blocking sword: `plain` below).
+-    let hand = if left == this.settings.main_hand_left { sunrise_client_lib::first_person::Hand::Main } else { sunrise_client_lib::first_person::Hand::Off };
++    let hand = if left == this.client.settings.main_hand_left { sunrise_client_lib::first_person::Hand::Main } else { sunrise_client_lib::first_person::Hand::Off };
+     let stack = if hand == sunrise_client_lib::first_person::Hand::Main { this.held() } else { this.offhand.as_ref() };
+@@ -29,9 +29,7 @@ fn sunset_hand_item(this: &crate::game::ClientGame<'_>, state: &ItemRenderState,
+     let plain = swung && (this.using.is_none() || used_block);
+-    // A flat item with the game's own display (a resource pack's own keeps the game's pose), and whether Horizon's
+-    // Combat feel Legacy already drew it the 1.8.9 way (blocking while use is held with a sword, as it does).
++    // A flat item with the game's own display (a resource pack's own keeps the game's pose). Starling has no Combat feel
++    // Legacy, so the game never drew it the 1.8.9 way already.
+     let flat = !state.layers.is_empty()
+-        && state.layers.iter().all(|l| sunrise_client_lib::first_person::is_modern_flat_display(&l.matrix, left));
+-    let native = this.settings.extras.pvp.combat.legacy && flat;
+-    let native_block = native && main && this.right && this.screen == sunrise_gameplay_common::game::Screen::Playing
+-        && stack.is_some_and(|s| s.item.ends_with("_sword"));
++        && state.layers.iter().all(|l| view::is_flat_display(&l.matrix, left));
++    let (native, native_block) = (false, false);
+     // A blocking sword (Kill Aura's Legacy AutoBlock, Block on right click, or Horizon's own block): the main hand's. It

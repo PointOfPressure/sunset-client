@@ -2,8 +2,8 @@
 """Build Sunset for Starling (Android) the way Starling's Compile does ("Compile v2").
 
 Fetches Starling at the commit client/sunrise/starling/pin.toml pins, applies the game patches in
-client/sunrise/starling/game/ unless the tree already has them (once upstream merges them, they are
-skipped), stages the game as Starling's store base does, generates the package with
+client/sunrise/starling/game/, if there are any, unless the tree already has them (once upstream
+merges them, they are skipped), stages the game as Starling's store base does, generates the package with
 `sunrise.py --target starling` and compiles it with the game's `tools/android_native_sdk.py mods`.
 The staged game is reused while the pin and the patches are unchanged.
 """
@@ -136,6 +136,16 @@ def main():
                "RUSTFLAGS": "-C prefer-dynamic", "SUNRISE_UNSTAGED_SOURCE": str(source / ".unstaged"),
                "SUNRISE_ANDROID_PATCH": str(source / "target/host-tools/release/sunrise-android-patch"),
                "SUNRISE_ANDROID_PATCH_HOME": str(source / ".android-patch-home")}
+    if shared := env.get("CARGO_TARGET_DIR"):
+        # The SDK takes the libraries from the tree's own target folder.
+        built = Path(shared).absolute() / target / args.profile
+        link = source / "target" / target / args.profile
+        built.mkdir(parents=True, exist_ok=True)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.is_symlink():
+            link.unlink()
+        if not link.exists():
+            link.symlink_to(built)
     (logs / "mods.log").unlink(missing_ok=True)
     run([sys.executable, "tools/android_native_sdk.py", "mods", str(out), str(smod), "--profile", args.profile,
          "--abi", args.abi], cwd=source, env=mod_env, log=logs / "mods.log")

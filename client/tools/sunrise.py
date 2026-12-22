@@ -56,7 +56,8 @@ def load_pin(target):
     """The nightly pin, or for Starling the nightly pin with starling/pin.toml layered over it: its
     targets, replacements and skips win over the nightly rules for the same rows."""
     pin = tomllib.loads(read(PORT / "pin.toml"))
-    pin.update(rewrites=[], helper_rewrites=[], module_files={}, patches=["world", "session", "render", "runtime"])
+    pin.update(rewrites=[], helper_rewrites=[], module_files={}, patches=["world", "session", "render", "runtime"],
+               overlay=None, modules=[], prelude="", replace_sources=[], dependencies={}, late_patches=[])
     if target == "nightly":
         return pin
     over = tomllib.loads(read(PORT / "starling" / "pin.toml"))
@@ -89,7 +90,14 @@ def load_pin(target):
     pin["rewrites"] = over.get("rewrites", [])
     pin["helper_rewrites"] = pin["rewrites"] + over.get("helper_rewrites", [])
     pin["module_files"] = over.get("module_files", {})
-    pin["patches"] += [f"starling/{name}" for name in over.get("patches", [])]
+    # The adapter: sources of the port's own, the line that brings its traits into every module, and
+    # the crates it re-exports. Its patches come last, over the target game's names.
+    pin["overlay"] = PORT / "starling"
+    pin["modules"] = over.get("module", [])
+    pin["prelude"] = over.get("prelude", "")
+    pin["replace_sources"] = over.get("replace_sources", [])
+    pin["dependencies"] = over.get("dependencies", {})
+    pin["late_patches"] = [f"starling/patches/{name}.patch" for name in over.get("patches", [])]
     return pin
 
 
@@ -118,7 +126,8 @@ def manifest(text, pin):
     if stale:
         raise ValueError(f"stale Sunrise rules: {sorted(stale)}")
 
-    native["module"] = [row for row in native["module"] if row["id"] not in skipped]
+    native["module"] = [row for row in native["module"] if row["id"] not in skipped] + pin.get("modules", [])
+    unique(native["module"], "module")
     result = []
     for row in native["mixin"]:
         name = row["id"]
@@ -214,6 +223,25 @@ def check_plan(path, mod, folder):
         raise ValueError(f"missing planned injections: {sorted(expected)}")
 
 
+def with_prelude(text, line):
+    """`line` as the module's first item, after its leading comments and inner attributes."""
+    if not line:
+        return text
+    lines = text.splitlines(keepends=True)
+    at = next((i for i, row in enumerate(lines) if row.strip() and not row.lstrip().startswith(("//", "#!["))), len(lines))
+    # A doc comment or an attribute of the first item stays with it.
+    while at and lines[at - 1].lstrip().startswith("///"):
+        at -= 1
+    return "".join([*lines[:at], line + "\n", *lines[at:]])
+
+
+def apply(patch, out):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(out.parent)
+    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error", "-"],
+                   input=patch.encode(), cwd=out, env=env, check=True)
+
+
 def stage(out, mod, pin):
     # Limit the package to tracked assets, the core crate and the sources the
     # generated manifest actually selects. Never pick up local SDKs or builds.
@@ -230,11 +258,20 @@ def stage(out, mod, pin):
     if overrides - selected and not pin.get("skipped_helpers_ok"):
         raise ValueError(f"unused Sunrise helpers: {sorted(overrides - selected)}")
     overrides &= selected
-    available = files | overrides
+    overlay = pin.get("overlay")
+    own = {f.relative_to(overlay).as_posix() for f in (overlay / "src").rglob("*.rs")} if overlay else set()
+    # An overlay file stands in for a Sunset source only where the pin says so.
+    if own & (files | overrides) != set(pin.get("replace_sources", [])):
+        raise ValueError(f"overlay sources over Sunset's: {sorted(own & (files | overrides))}")
+    selected |= own
+    available = files | overrides | own
     for name in sorted(selected):
         if name not in available or not name.startswith("src/") or not name.endswith(".rs"):
             raise ValueError(f"unknown source: {name}")
-        text = read(PORT / name) if name in overrides else rust(read(SOURCE / name))
+        if name in own:
+            text = read(overlay / name)
+        else:
+            text = read(PORT / name) if name in overrides else rust(read(SOURCE / name))
         write(out / name, text)
     for name in sorted(files):
         if name.startswith("assets/"):
@@ -249,13 +286,12 @@ def stage(out, mod, pin):
     cargo = read(SOURCE / "Cargo.toml").replace("horizon-mod-api", "sunrise-mod-api").replace(".horizon/sdk/", ".sunrise/sdk/")
     if "sunrise-mod-api" not in tomllib.loads(cargo)["dependencies"]:
         raise ValueError("unexpected Sunset Cargo dependencies")
+    cargo += "".join(f"{name} = {value(spec)}\n" for name, spec in pin.get("dependencies", {}).items())
     write(out / "Cargo.toml", cargo)
     write(out / "LICENSE", read(CLIENT.parent / "LICENSE"))
 
     # A context mismatch stops generation. Apply to the temporary source tree
     # only, including when the requested output directory is inside a checkout.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env["GIT_CEILING_DIRECTORIES"] = str(out.parent)
     # Require every group so an incomplete port cannot produce a partial package.
     patch = "".join(read(PORT / (f"{name}.patch" if "/" in name else f"patches/{name}.patch"))
                     for name in pin.get("patches", ("world", "session", "render", "runtime")))
@@ -265,9 +301,9 @@ def stage(out, mod, pin):
         sections = re.split(r"(?m)^(?=--- (?:a/\S+|/dev/null)\n\+\+\+ b/)", patch)
         patch = "".join(s for s in sections
                         if not s.startswith("--- ") or s.split("\n")[1][len("+++ b/"):].strip() in selected)
-    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error", "-"],
-                   input=patch.encode(), cwd=out, env=env, check=True)
-    for name in selected:
+    apply(patch, out)
+    modules = {row["source"] for row in native["module"]} - own
+    for name in sorted(selected - own):
         if not (out / name).is_file():
             raise ValueError(f"missing staged source: {name}")
         # The target game's names, after the nightly port's patches, which expect the nightly's.
@@ -276,7 +312,11 @@ def stage(out, mod, pin):
             text = read(out / name)
             for pattern, replacement in rewrites:
                 text = re.sub(pattern, replacement, text)
+            if name in modules:
+                text = with_prelude(text, pin.get("prelude", ""))
             write(out / name, text)
+    for name in pin.get("late_patches", []):
+        apply(read(PORT / name), out)
 
 
 def archive(folder, path):
