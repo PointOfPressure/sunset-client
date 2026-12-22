@@ -9,7 +9,7 @@ pub use {ab_glyph, naga, pollster, wgpu};
 
 use crate::bridge::{Hook, Ptr};
 use mod_api::ClientHost;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 pub trait Events: Sync {
     /// Before a client tick.
@@ -26,6 +26,8 @@ pub trait Events: Sync {
     fn input_key(&self, game: Ptr, key: &str);
     /// The game picked what the crosshair is on: Reach, Liquid Interact and Hit Through Walls pick again.
     fn pick(&self, game: Ptr, event: &mut mod_api::ClientPickEvent<'_>);
+    /// The speed up of a jump at this scale of the player's own jump strength (legacy_jump_hook.rs).
+    fn jump_power(&self, scale: f64) -> Option<f64>;
     /// Before a frame is drawn, after its packets and ticks.
     fn frame(&self, game: Ptr);
     /// Whether this layer of the game's HUD is left out.
@@ -65,12 +67,33 @@ pub fn game_ref(host: &dyn ClientHost) -> Ptr {
     std::ptr::from_ref(host).cast_mut().cast()
 }
 
+// The movement keys (W S A D, jump, sneak, sprint: a bit each) modules hold down or keep up: Starling moves by its key
+// mappings, which a module's writes to the held keys don't reach.
+static KEYS_ON: AtomicU8 = AtomicU8::new(0);
+static KEYS_OFF: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_module_keys(on: u8, off: u8) {
+    KEYS_ON.store(on, Ordering::Relaxed);
+    KEYS_OFF.store(off, Ordering::Relaxed);
+}
+
 /// The keys the player moves with this tick, as the screen_keys hook changes them on the desktop: GUI Move's keys,
 /// a slower or frozen move, no sprint. What the tick's move takes further waits in `motion::set_pending_move`.
 pub fn movement(input: &mut mod_api::MovementInput) {
     use crate::motion;
     let block_scale = motion::take_block_use_scale();
     let keys = &mut input.key_presses;
+    let (on, off) = (KEYS_ON.load(Ordering::Relaxed), KEYS_OFF.load(Ordering::Relaxed));
+    for (bit, key) in
+        [&mut keys.forward, &mut keys.backward, &mut keys.left, &mut keys.right, &mut keys.jump, &mut keys.sneak, &mut keys.sprint]
+            .into_iter()
+            .enumerate()
+    {
+        *key = (*key || on & 1 << bit != 0) && off & 1 << bit == 0;
+    }
+    if (on | off) & 0b1111 != 0 {
+        input.move_vector = keyboard(keys.forward, keys.backward, keys.left, keys.right);
+    }
     let screen = motion::screen_keys(motion::Keys {
         forward: keys.forward,
         backward: keys.backward,

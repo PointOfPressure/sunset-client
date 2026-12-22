@@ -57,6 +57,8 @@ impl ::sunset_core::starling::Events for Events {
             super::sunset_sky::shown(game);
             slow_swing(game);
             pre_tick(game);
+            JUMP.with(|jump| jump.set(jump_parts(game)));
+            module_keys(game);
         }
     }
 
@@ -143,6 +145,11 @@ impl ::sunset_core::starling::Events for Events {
         }
     }
 
+    // The game's jump_power (living_motion.rs): the player's attribute and the block underfoot, then Jump Boost.
+    fn jump_power(&self, scale: f64) -> Option<f64> {
+        JUMP.with(std::cell::Cell::get).map(|[strength, boost]| strength * scale + boost).filter(|p| p.is_finite() && *p > 0.0)
+    }
+
     fn frame(&self, at: Ptr) {
         if let Some(game) = game(at) {
             super::sunset_sky::shown(game);
@@ -151,7 +158,7 @@ impl ::sunset_core::starling::Events for Events {
     }
 
     fn hides_layer(&self, layer: &str) -> bool {
-        layer == "minecraft:crosshair" && super::sunset_crosshair_flags::active()
+        layer == "minecraft:crosshair" && super::sunset_crosshair_flags::queue()
     }
 
     fn zoom(&self, at: Ptr) -> Option<f32> {
@@ -205,6 +212,56 @@ fn pick(game: &mut ClientGame<'_>, event: &mut mod_api::ClientPickEvent<'_>) {
     if let Some(target) = hit.and_then(|hit| game.crosshair_block_target(hit)) {
         *event.result = Some(target);
     }
+}
+
+thread_local! {
+    // This tick's jump: the speed up that the attribute gives, and what Jump Boost adds.
+    static JUMP: std::cell::Cell<Option<[f64; 2]>> = const { std::cell::Cell::new(None) };
+}
+
+// The movement keys modules pressed or let go of: a device sets the held key and its mapping together, so where the two
+// differ it was a module.
+fn module_keys(game: &ClientGame<'_>) {
+    use sunrise_client::keybinds::VanillaMappingSlot;
+    static WAS: AtomicUsize = AtomicUsize::new(0);
+    static OFF: AtomicUsize = AtomicUsize::new(0);
+    const KEYS: [KeyCode; 7] = [
+        KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyA, KeyCode::KeyD, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::ControlLeft,
+    ];
+    let client = &game.client;
+    let (was, was_off) = (WAS.load(Ordering::Relaxed), OFF.load(Ordering::Relaxed));
+    let (mut held, mut on, mut off) = (0, 0, 0);
+    if client.screen == Screen::Playing {
+        for (i, key) in KEYS.iter().enumerate() {
+            let bit = 1 << i;
+            let raw = client.keys.raw(key);
+            let mapped = VanillaMappingSlot::by_default_key(*key).is_some_and(|slot| client.vanilla_mappings.is_down(slot));
+            // A toggled sneak or sprint stays down with its key up.
+            let toggles = (i == 5 && client.settings.toggle_crouch) || (i == 6 && client.settings.toggle_sprint);
+            if raw {
+                held |= bit;
+                // A key the player holds that is mapped to something else is not a module's.
+                if !mapped && !client.physical_keys.contains(key) {
+                    on |= bit;
+                }
+            } else if mapped && !toggles && (was | was_off) & bit != 0 {
+                off |= bit;
+            }
+        }
+    }
+    WAS.store(held, Ordering::Relaxed);
+    OFF.store(off, Ordering::Relaxed);
+    ::sunset_core::starling::set_module_keys(on as u8, off as u8);
+}
+
+fn jump_parts(game: &ClientGame<'_>) -> Option<[f64; 2]> {
+    use sunrise_gameplay_common::game::tables::WorldTablesExt as _;
+    let p = game.player.as_ref()?;
+    let at = |down: f64| [p.position.x.floor() as i32, (p.position.y - down).floor() as i32, p.position.z.floor() as i32];
+    // Honey is the one block with a jump factor (0.5): the block at the feet first, else the one that carries him.
+    let honey = [at(0.0), at(0.500_001)].iter().any(|&b| &*game.block_name(b) == "minecraft:honey_block");
+    let boost = game.potions.effects.amplifier("jump_boost").map_or(0.0, |a| 0.1 * f64::from(a + 1));
+    Some([p.attribute("minecraft:jump_strength").ok()? * if honey { 0.5 } else { 1.0 }, boost])
 }
 
 // Hand View's Slow swing (swing_hand.rs): a swing that just started lasts longer.
