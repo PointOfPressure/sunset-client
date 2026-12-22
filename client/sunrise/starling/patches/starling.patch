@@ -2688,7 +2688,7 @@
  pub mod particles;
 +pub mod starling;
  pub mod sync;
-@@ -59,2 +60,69 @@ impl mod_api::Hooks for Sunset {
+@@ -59,2 +60,81 @@ impl mod_api::Hooks for Sunset {
      }
 +
 +    // The events that stand in for the hooks Starling gives no replacement slot (starling.rs).
@@ -2718,6 +2718,18 @@
 +
 +    fn screen_mouse_scrolled_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> mod_api::Flow {
 +        taken(starling::events().is_some_and(|e| e.wheel(starling::game(host), event.scroll[1] as f32)))
++    }
++
++    // Speed, Flight, Target strafe and the rest that set the player's own move: only its own on the client.
++    fn entity_move(&self, context: &dyn mod_api::LoopContext, event: &mut mod_api::EntityMoveEvent<'_>) -> mod_api::Flow {
++        if lifecycle::RUNTIME.running()
++            && matches!(context.side(), mod_api::LoopSide::Client)
++            && event.kind == "minecraft:player"
++            && matches!(event.cause, mod_api::MoveCause::SelfMovement)
++        {
++            *event.delta = motion::self_move(*event.delta);
++        }
++        mod_api::Flow::Continue
 +    }
 +
 +    fn client_pick(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientPickEvent<'_>) {
