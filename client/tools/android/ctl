@@ -1,0 +1,13 @@
+#!/bin/bash
+# ctl ...: horizon-ctl to the emulator's game; the endpoint file is fetched again after each start
+W="${SUNSET_ANDROID:-$HOME/.cache/sunset-android}"; mkdir -p "$W"
+export ANDROID_SERIAL=emulator-5580
+F="$W/ctl.json"
+if [ ! -s $F ]; then
+  adb shell cat /data/data/io.github.juanluci.starling.dev/files/ctl.json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); d["remote"]=True; d["port"]=47111; print(json.dumps(d))' > $F 2>/dev/null || { rm -f $F; echo "no endpoint" >&2; exit 1; }
+fi
+if [ "$1" = screenshot ] && [ -n "$2" ]; then
+  # The game writes it in its own folder; the caller wants it here.
+  ~/Android/sdk/platform-tools/adb exec-out screencap -p > "$2" && echo '{"ok":true}'; exit
+fi
+exec "${HORIZON_CTL:-horizon-ctl}" --socket $F --timeout 60 "$@"
