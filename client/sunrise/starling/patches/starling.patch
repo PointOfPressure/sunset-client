@@ -799,6 +799,23 @@
 +            .and_then(|id| game.entities.mobs.iter().find(|mob| mob.core.id == id))
 +            .map(|mob| [mob.core.position.x.floor() as i32, mob.core.position.y.floor() as i32, mob.core.position.z.floor() as i32]);
          (target, s.spot.map(|p| p.base), s.stage, s.candidates.iter().map(|c| up(c.base)).collect::<Vec<_>>())
+--- a/src/game/dashboard.rs
++++ b/src/game/dashboard.rs
+@@ -269,3 +269,3 @@ fn page_label(page: usize) -> &'static str {
+ // The search box in the header: in the reworked style the same share of it at every scale.
+-fn search_rect(s: &State) -> [f32; 4] {
++pub(super) fn search_rect(s: &State) -> [f32; 4] {
+     let (f, (list, pane)) = (frame(s), columns(s));
+@@ -1120,3 +1120,3 @@ pub(super) fn back(s: &State, game: &ClientGame<'_>, hover: Option<Hit>, px: f32
+     let hint = super::sunset::gui_hint(binding, menu_open, searching && enter);
+-    let hint = match (legacy(), searching && !finds && !binding && !menu_open) {
++    let hint = match (legacy() || super::sunset_starling_events::touch(), searching && !finds && !binding && !menu_open) {
+         (true, _) => hint.to_owned(),
+@@ -1358,3 +1358,3 @@ pub(super) fn back(s: &State, game: &ClientGame<'_>, hover: Option<Hit>, px: f32
+         if !nothing {
+-            let text = if legacy() { "Right click a module to see its settings here" } else { "Click a module to see its settings here" };
++            let text = if super::sunset_starling_events::touch() { "Hold a module to see its settings here" } else if legacy() { "Right click a module to see its settings here" } else { "Click a module to see its settings here" };
+             let text = fit_to(game, text, pane[2] - 2.0 * CARD_M - 4.0);
 --- a/src/game/debug.rs
 +++ b/src/game/debug.rs
 @@ -201,3 +201,2 @@ fn screen_name(game: &ClientGame<'_>) -> &'static str {
@@ -1745,10 +1762,15 @@
 -        .map(|mob| mob.id)
 +        .map(|mob| mob.core.id)
          .collect();
+@@ -393,3 +393,3 @@ fn hitboxes(game: &ClientGame<'_>, m: Option<&Module>) -> (f64, Vec<u32>) {
+ // and it has a collision box (grass, flowers, torches, cobwebs and the like are passed).
+-pub(super) fn hit_through_walls(game: &ClientGame<'_>, distance: f64) -> bool {
++pub(super) fn hit_through_walls(game: &ClientGame<'_>, distance: f64, id: u32) -> bool {
+     let guard = WALL_HITS.lock().unwrap_or_else(|e| e.into_inner());
 @@ -398,3 +398,3 @@ pub(super) fn hit_through_walls(game: &ClientGame<'_>, distance: f64) -> bool {
      };
 -    if distance > w.range || !game.mob_hit().is_some_and(|(i, d, _)| d == distance && w.ids.contains(&game.entities.mobs[i].id)) {
-+    if distance > w.range || !game.mob_hit().is_some_and(|(i, d, _)| d == distance && w.ids.contains(&game.entities.mobs[i].core.id)) {
++    if distance > w.range || !w.ids.contains(&id) {
          return false;
 @@ -628,3 +628,3 @@ pub(super) fn tick(game: &mut ClientGame<'_>, mods: &[Module]) {
          range: m.n("Range"),
@@ -1992,6 +2014,15 @@
 -    }
 +    super::sunset_starling_events::close_screen(game);
  }
+--- a/src/game/runtime_gui_draw.rs
++++ b/src/game/runtime_gui_draw.rs
+@@ -333,3 +333,5 @@ pub(super) fn search_clear(w: f32) -> [f32; 4] {
+ pub(super) fn gui_hint(binding: bool, menu_open: bool, searching: bool) -> &'static str {
+-    if binding {
++    if super::sunset_starling_events::touch() {
++        super::sunset_starling_events::hint(binding, menu_open, searching)
++    } else if binding {
+         "Press a key or a mouse button   Esc: cancel   Backspace: clear the bind"
 --- a/src/game/runtime_hud.rs
 +++ b/src/game/runtime_hud.rs
 @@ -84,3 +84,3 @@ pub(super) fn hud(game: &mut ClientGame<'_>, batch: &mut HudBatch, corners: &mut
@@ -2020,6 +2051,23 @@
 -        let player = game.mob_hit().map(|(i, ..)| &game.entities.mobs[i]).filter(|mob| kind_of(mob) == Kind::Player).map(|mob| mob.id);
 +        let player = game.mob_hit().map(|(i, ..)| &game.entities.mobs[i]).filter(|mob| kind_of(mob) == Kind::Player).map(|mob| mob.core.id);
          if let Some(name) = player.and_then(|id| game.remote_player_name(id)).map(str::to_owned) {
+--- a/src/game/runtime_menu.rs
++++ b/src/game/runtime_menu.rs
+@@ -172,2 +172,7 @@ pub(super) fn toggle(game: &mut ClientGame<'_>, i: usize, announce: bool) {
+     }
++    let name = with(|s| s.modules[i].name);
++    if super::sunset_starling_events::missing(name) && !with(|s| s.modules[i].on) {
++        chat_line(game, &format!("{name} is not available on Android."));
++        return;
++    }
+     let (name, on) = with(|s| {
+--- a/src/game/runtime_module.rs
++++ b/src/game/runtime_module.rs
+@@ -208,3 +208,3 @@ impl Module {
+             category,
+-            about,
++            about: super::sunset_starling_events::about(name).unwrap_or(about),
+             on: false,
 --- a/src/game/runtime_movement.rs
 +++ b/src/game/runtime_movement.rs
 @@ -173,3 +173,3 @@ pub(super) fn flight_post(game: &mut ClientGame<'_>, m: Option<&Module>, jump: b
@@ -2640,7 +2688,7 @@
  pub mod particles;
 +pub mod starling;
  pub mod sync;
-@@ -59,2 +60,47 @@ impl mod_api::Hooks for Sunset {
+@@ -59,2 +60,69 @@ impl mod_api::Hooks for Sunset {
      }
 +
 +    // The events that stand in for the hooks Starling gives no replacement slot (starling.rs).
@@ -2654,6 +2702,12 @@
 +        taken(starling::events().is_some_and(|e| e.mouse(starling::game(host), event.button, event.pressed)))
 +    }
 +
++    fn input_key(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::InputKeyEvent<'_>) {
++        if let (Some(events), mod_api::KeyAction::Press) = (starling::events(), event.action) {
++            events.input_key(starling::game(host), event.key);
++        }
++    }
++
 +    fn screen_key_pressed_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ScreenKeyPressedPreEvent<'_>) -> mod_api::Flow {
 +        taken(starling::events().is_some_and(|e| e.key(starling::game(host), event.screen.id, event.key)))
 +    }
@@ -2664,6 +2718,22 @@
 +
 +    fn screen_mouse_scrolled_pre(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ScreenMouseScrolledPreEvent<'_>) -> mod_api::Flow {
 +        taken(starling::events().is_some_and(|e| e.wheel(starling::game(host), event.scroll[1] as f32)))
++    }
++
++    fn client_pick(&self, host: &mut dyn mod_api::ClientHost, event: &mut mod_api::ClientPickEvent<'_>) {
++        if let Some(events) = starling::events() {
++            events.pick(starling::game(host), event);
++        }
++    }
++
++    fn render_frame_pre(&self, host: &mut dyn mod_api::ClientHost, _event: &mut mod_api::RenderFramePreEvent) {
++        if let Some(events) = starling::events() {
++            events.frame(starling::game(host));
++        }
++    }
++
++    fn gui_layer_pre(&self, _host: &dyn mod_api::ClientHost, event: &mut mod_api::GuiLayerPreEvent<'_>) -> mod_api::Flow {
++        taken(starling::events().is_some_and(|e| e.hides_layer(event.layer)))
 +    }
 +
 +    fn compute_fov(&self, host: &dyn mod_api::ClientHost, event: &mut mod_api::ComputeFovEvent) {
@@ -2711,6 +2781,21 @@
 -    crate::game::sunset_hud_bars::item_model(game, batch, stack, x, y)
 +    crate::game::sunset_hud_bars::item_model(game, batch, stack, x, y, seed)
  }
+--- a/src/mixins/equip_hold.rs
++++ b/src/mixins/equip_hold.rs
+@@ -29,2 +29,12 @@ fn sunset_equip_hold(game: &mut crate::game::ClientGame<'_>) -> std::ops::Contro
+     }
++    // 1.8 had no cooldown: the hand rises at its own pace after a hit, and still drops for a new item.
++    let held = &game.inventory[game.selected];
++    if !NO_EQUIP_DROP.load(Relaxed)
++        && LEGACY.load(Relaxed)
++        && game.client.visible_hands[0].0 == game.selected
++        && game.client.visible_hands[0].1.as_ref().map(|s| &s.item) == held.as_ref().map(|s| &s.item)
++    {
++        let h = &mut game.client.heights;
++        h.main = (h.old_main + 0.4).min(1.0);
++    }
+     ControlFlow::Break(())
 --- a/src/mixins/hand_item.rs
 +++ b/src/mixins/hand_item.rs
 @@ -13,3 +13,3 @@ fn sunset_hand_item(this: &crate::game::ClientGame<'_>, state: &ItemRenderState,

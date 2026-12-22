@@ -5,7 +5,7 @@ use super::sunset::*;
 use super::sunset_compat::SunsetGame as _;
 use crate::game::ClientGame;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use sunrise_client_lib::android_controls::CustomButton;
 use sunrise_client_lib::input_mode::InputMode;
@@ -13,6 +13,7 @@ use sunrise_client_lib::widgets::{self, Kind};
 use sunrise_gameplay_common::game::Screen;
 use ::sunset_core::bridge::Ptr;
 use winit::event::MouseButton;
+use winit::keyboard::KeyCode;
 
 // The window's game, by its address: an event from any other host is not answered.
 static GAME: AtomicUsize = AtomicUsize::new(0);
@@ -53,6 +54,8 @@ fn winit_button(button: i32) -> Option<MouseButton> {
 impl ::sunset_core::starling::Events for Events {
     fn tick(&self, at: Ptr) {
         if let Some(game) = game(at) {
+            super::sunset_sky::shown(game);
+            slow_swing(game);
             pre_tick(game);
         }
     }
@@ -76,11 +79,30 @@ impl ::sunset_core::starling::Events for Events {
             return false;
         };
         if menu_shown(game) {
-            gui_key(game, key);
+            menu_key(game, key);
+            if let Some(c) = key_char(key) {
+                keyed().push((c, Instant::now()));
+            }
             return true;
         }
         let _ = screen;
         false
+    }
+
+    // A touch button's key: the game does not send it through the function the key hook is on (mixins/key.rs), and only
+    // raises this event. A keyboard's has been there already.
+    fn input_key(&self, at: Ptr, key: &str) {
+        let Some(game) = game(at) else {
+            return;
+        };
+        let Some(code) = sunrise_client_lib::keybinds::key_code(key) else {
+            return;
+        };
+        if !game.client.mobile.custom_keys.contains(&code) || !game.native_playing() {
+            return;
+        }
+        held().push(code);
+        super::sunset::key(game, key, true);
     }
 
     fn typed(&self, at: Ptr, c: char) -> bool {
@@ -90,7 +112,17 @@ impl ::sunset_core::starling::Events for Events {
         if !menu_shown(game) {
             return false;
         }
-        typed(game, c);
+        match take_keyed(c) {
+            None => typed(game, c),
+            // The key went in as the small letter.
+            Some(key) if key != c => with(|s| {
+                if let Some(Editor { draft: Ok(draft), .. }) = s.gui.editor.as_mut() {
+                    draft.key(super::sunset_text_edit::EditKey::Backspace);
+                    draft.insert(&c.to_string());
+                }
+            }),
+            Some(_) => {}
+        }
         true
     }
 
@@ -103,6 +135,23 @@ impl ::sunset_core::starling::Events for Events {
         }
         gui_wheel(game, steps);
         true
+    }
+
+    fn pick(&self, at: Ptr, event: &mut mod_api::ClientPickEvent<'_>) {
+        if let Some(game) = game(at) {
+            pick(game, event);
+        }
+    }
+
+    fn frame(&self, at: Ptr) {
+        if let Some(game) = game(at) {
+            super::sunset_sky::shown(game);
+            chat_lines(game);
+        }
+    }
+
+    fn hides_layer(&self, layer: &str) -> bool {
+        layer == "minecraft:crosshair" && super::sunset_crosshair_flags::active()
     }
 
     fn zoom(&self, at: Ptr) -> Option<f32> {
@@ -119,11 +168,92 @@ impl ::sunset_core::starling::Events for Events {
     }
 }
 
+// The characters of the keys the menu has had, until each comes by itself: a keyboard sends both, the on-screen one
+// often the character alone.
+static KEYED: Mutex<Vec<(char, Instant)>> = Mutex::new(Vec::new());
+
+fn keyed() -> std::sync::MutexGuard<'static, Vec<(char, Instant)>> {
+    KEYED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn take_keyed(c: char) -> Option<char> {
+    let mut keyed = keyed();
+    keyed.retain(|(_, at)| at.elapsed() < Duration::from_millis(250));
+    let i = keyed.iter().position(|(k, _)| k.eq_ignore_ascii_case(&c))?;
+    Some(keyed.remove(i).0)
+}
+
+// What the liquid_pick, wall_hit and reach hooks do to the crosshair: a mob in Hit Through Walls' reach is before the
+// block, a block in Reach's is hit, and else the water or lava Liquid Interact wants.
+fn pick(game: &mut ClientGame<'_>, event: &mut mod_api::ClientPickEvent<'_>) {
+    use mod_api::CrosshairTarget;
+    use sunrise_gameplay_common::game::{GameGameExt1 as _, pick_ray::PickRayGameExt1 as _};
+    if let (Some(CrosshairTarget::Block { .. }), Some(CrosshairTarget::Entity { entity, point })) = (&*event.result, &event.entity_candidate) {
+        let distance = (0..3).map(|i| (point[i] - event.origin[i]).powi(2)).sum::<f64>().sqrt();
+        if super::sunset_player::hit_through_walls(game, distance, entity.id() as u32) {
+            *event.result = event.entity_candidate.clone();
+        }
+    }
+    if event.result.is_some() {
+        return;
+    }
+    let far = super::sunset_player::reach_extra().and_then(|_| {
+        let (eye, dir) = game.aim()?;
+        game.clip_ray(eye, dir, game.reach())
+    });
+    let hit = far.or_else(|| super::sunset_parity::liquid_pick(game).flatten());
+    if let Some(target) = hit.and_then(|hit| game.crosshair_block_target(hit)) {
+        *event.result = Some(target);
+    }
+}
+
+// Hand View's Slow swing (swing_hand.rs): a swing that just started lasts longer.
+fn slow_swing(game: &mut ClientGame<'_>) {
+    use super::sunset_hand_view::{SLOW_SWING, SLOW_SWING_TICKS};
+    if SLOW_SWING.load(Ordering::Relaxed)
+        && let Some(swing) = game.swing.current.as_mut()
+    {
+        swing.duration_ticks = swing.duration_ticks.max(SLOW_SWING_TICKS);
+    }
+}
+
+// Each line new in the chat, for Debug Report's log and plugins (debug_chat_hook.rs).
+fn chat_lines(game: &ClientGame<'_>) {
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    let chat = &game.client.chat_ui.chat;
+    let received = chat.received;
+    let new = received.saturating_sub(SEEN.swap(received, Ordering::Relaxed)) as usize;
+    for line in chat.messages.iter().take(new).rev() {
+        ::sunset_core::chat_log::added(&line.content.strip_legacy().plain(), line.source as u8);
+    }
+}
+
+// Modules that do nothing on Android, for the hooks Starling has no place for (the list and the reasons are in
+// client/sunrise/starling/pin.toml): their switch says so.
+pub(super) fn missing(name: &str) -> bool {
+    matches!(name, "Client Sort" | "Player Activity Detector" | "Portals")
+}
+
+// What a module's own description leaves out here.
+pub(super) fn about(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Client Sort" => "Not available on Android.",
+        "Player Activity Detector" => "Finds chunks players keep loaded. Not available on Android.",
+        "Portals" => "Keeps menus open in nether portals. Not available on Android.",
+        "New Chunks" => "Shows new and old chunks. On Android by flowing liquids only, not by palettes.",
+        "HUD" => "On-screen info. Mount HUD and the food overlays are not available on Android.",
+        "No Render" => "Hides fog and overlays. The blur behind menus stays on Android.",
+        "Server Scan" => "Shows what the server reports about itself. On Android without the channels it names while joining.",
+        _ => return None,
+    })
+}
+
 // A mouse press goes to the click GUI while it is open, then to the Loadouts panel and Shulker Peek's view (press.rs).
 fn press(game: &mut ClientGame<'_>, button: MouseButton) -> bool {
     if menu_shown(game) {
-        if !matches!(*resting(), Some((_, _, true))) {
+        if !matches!(*resting(), Some((_, _, Finger::Pressed))) {
             gui_press(game, button);
+            keyboard_away(game);
         }
         return true;
     }
@@ -146,7 +276,54 @@ fn typed(game: &mut ClientGame<'_>, c: char) {
             }
         });
     } else if let Some(key) = key {
-        gui_key(game, &key);
+        menu_key(game, &key);
+    }
+}
+
+// A key for the menu. Once a bind has its key, the keyboard its row brought up goes again: what is typed next would
+// go to the search.
+fn menu_key(game: &mut ClientGame<'_>, key: &str) {
+    let binding = with(|s| s.binding.is_some());
+    gui_key(game, key);
+    if binding && with(|s| s.binding.is_none()) && touch() {
+        game.client.touch.wanted = false;
+        game.android_keyboard(false);
+    }
+}
+
+// The keys touch buttons hold down for Sunset. Their release is read each frame: the game raises no event for one that
+// lifts while a screen is open.
+static HELD: Mutex<Vec<KeyCode>> = Mutex::new(Vec::new());
+
+fn held() -> std::sync::MutexGuard<'static, Vec<KeyCode>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn release_keys(game: &mut ClientGame<'_>) {
+    let down = &game.client.mobile.custom_keys;
+    let up: Vec<KeyCode> = held().extract_if(.., |k| !down.contains(k)).collect();
+    for name in up.into_iter().filter_map(sunrise_client_lib::keybinds::key_name) {
+        super::sunset::key(game, name, false);
+    }
+}
+
+// Whether the player last used a finger, for the menu's hints.
+static TOUCH: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn touch() -> bool {
+    TOUCH.load(Ordering::Relaxed)
+}
+
+// The menu's hints for a finger (gui_hint).
+pub(super) fn hint(binding: bool, menu_open: bool, searching: bool) -> &'static str {
+    if binding {
+        "Press a key on the keyboard   Back: cancel"
+    } else if menu_open {
+        "Tap a row to choose it   Back: close"
+    } else if searching {
+        "Tap: on or off   Hold: settings   Back: clear the search"
+    } else {
+        "Tap: on or off   Hold: settings   Back: close"
     }
 }
 
@@ -165,38 +342,147 @@ pub(crate) fn close_screen(game: &mut ClientGame<'_>) {
 
 // How long a finger rests on the menu to press the right button (a module's settings, a bind cleared).
 const LONG_PRESS: Duration = Duration::from_millis(450);
+// And for this many frames: where one takes that long by itself, a tap would count as a long press.
+const LONG_FRAMES: usize = 4;
+static FRAMES: AtomicUsize = AtomicUsize::new(0);
 
-// Where a finger rests on the menu and since when, and whether it has pressed the right button (its lift is no tap then).
-static RESTING: Mutex<Option<((f32, f32), Instant, bool)>> = Mutex::new(None);
+// What a finger on the menu has done so far.
+#[derive(Clone, Copy, PartialEq)]
+enum Finger {
+    Rests,
+    // It pressed the right button: its lift is no tap then.
+    Pressed,
+    // It scrolls or drags: resting later is no long press.
+    Moved,
+}
 
-fn resting() -> std::sync::MutexGuard<'static, Option<((f32, f32), Instant, bool)>> {
+// A finger on the menu: where it landed, since when, and what it did.
+static RESTING: Mutex<Option<((f32, f32), Instant, Finger)>> = Mutex::new(None);
+// The pointer with no finger on it. The game puts it off the screen for one frame when a finger lifts, and then back
+// where that was; None is that one frame.
+static LEFT_AT: Mutex<Option<(f32, f32)>> = Mutex::new(None);
+
+fn resting() -> std::sync::MutexGuard<'static, Option<((f32, f32), Instant, Finger)>> {
     RESTING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-// Each frame: a finger held still on the menu is a right click there. The game puts the pointer off the screen when the
-// finger lifts, and holds no button while it only rests.
+// Each frame: a finger held still on the menu is a right click there (the game itself only makes a left click of a
+// tap, when it lifts).
 pub(crate) fn frame(game: &mut ClientGame<'_>) {
+    TOUCH.store(game.client.input_mode == InputMode::Touch, Ordering::Relaxed);
+    ::sunset_core::starling::set_reach_extra(super::sunset_player::reach_extra());
+    release_keys(game);
     touch_buttons(game);
+    if long_press(game) {
+        gui_press(game, MouseButton::Right);
+        keyboard_away(game);
+    }
+}
+
+// A press beside what is typed in puts the on-screen keyboard away, as on the game's screens.
+fn keyboard_away(game: &mut ClientGame<'_>) {
+    let at = gui_cursor(game);
+    let typing = with(|s| {
+        s.binding.is_some() || s.gui.editor.is_some() || super::sunset_dashboard::on() && inside(super::sunset_dashboard::search_rect(s), at)
+            || !super::sunset_dashboard::on() && inside(search_field(s.gui.view_w), at)
+    });
+    if touch() && !typing {
+        game.client.touch.wanted = false;
+        game.android_keyboard(false);
+    }
+}
+
+fn long_press(game: &ClientGame<'_>) -> bool {
     let at = game.client.cursor;
-    if game.client.input_mode != InputMode::Touch || !menu_shown(game) || at.0 < 0.0 || !game.client.physical_buttons.is_empty() {
-        *resting() = None;
-        return;
+    let mut left_at = LEFT_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut resting = resting();
+    if !touch() || !menu_shown(game) {
+        *resting = None;
+        *left_at = Some(at);
+        return false;
     }
-    let was = *resting();
-    match was {
-        Some((_, _, true)) => return,
-        Some((from, since, false)) if (from.0 - at.0).hypot(from.1 - at.1) < 4.0 => {
-            if since.elapsed() < LONG_PRESS {
-                return;
-            }
-            *resting() = Some((from, since, true));
-        }
-        _ => {
-            *resting() = Some((at, Instant::now(), false));
-            return;
-        }
+    if at.0 < 0.0 {
+        *resting = None;
+        *left_at = None;
+        return false;
     }
-    gui_press(game, MouseButton::Right);
+    let Some((from, since, finger)) = resting.as_mut() else {
+        if *left_at.get_or_insert(at) != at {
+            FRAMES.store(0, Ordering::Relaxed);
+            *resting = Some((at, Instant::now(), Finger::Rests));
+        }
+        return false;
+    };
+    if *finger != Finger::Rests {
+        return false;
+    }
+    if (from.0 - at.0).hypot(from.1 - at.1) >= 4.0 || !game.client.physical_buttons.is_empty() {
+        *finger = Finger::Moved;
+        return false;
+    }
+    let frames = FRAMES.fetch_add(1, Ordering::Relaxed);
+    if since.elapsed() < LONG_PRESS || frames < LONG_FRAMES {
+        return false;
+    }
+    *finger = Finger::Pressed;
+    true
+}
+
+// The answer to a completion request, for whichever of Sunset's own asked it: they read the packet's bytes.
+pub(crate) fn completions<'s>(game: &mut ClientGame<'_>, head: [i32; 3], names: impl Iterator<Item = &'s str>) -> bool {
+    fn varint(out: &mut Vec<u8>, value: usize) {
+        let mut v = value as u32;
+        while v >= 0x80 {
+            out.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+    let mut data = Vec::new();
+    for v in head {
+        varint(&mut data, v as usize);
+    }
+    let names: Vec<&str> = names.collect();
+    varint(&mut data, names.len());
+    for name in names {
+        varint(&mut data, name.len());
+        data.extend_from_slice(name.as_bytes());
+        // No tooltip.
+        data.push(0);
+    }
+    super::sunset_server_scan::completions(&data) || super::sunset_vanish::completions(game, &data)
+}
+
+// The player's own look, while a silent one stands in for it.
+pub(crate) struct OwnLook {
+    look: (f32, f32),
+    aim: Option<[f32; 2]>,
+    steer: Option<f32>,
+}
+
+// Puts the silent look in place of the one about to be sent: None when that goes as it is.
+pub(crate) fn silent_look(game: &mut ClientGame<'_>) -> Option<OwnLook> {
+    let steer = game.client.remote.as_ref()?.starling.steer_yaw;
+    let (yaw, pitch) = game.interaction_rotation();
+    let look = (steer.unwrap_or(yaw), pitch);
+    let sent = super::sunset_rotation::sent(look);
+    if sent == look {
+        return None;
+    }
+    let own = OwnLook { look: (game.yaw, game.pitch), aim: game.client.mobile.touch_aim.take(), steer };
+    (game.yaw, game.pitch) = sent;
+    if let Some(remote) = game.client.remote.as_mut() {
+        remote.starling.steer_yaw = None;
+    }
+    Some(own)
+}
+
+pub(crate) fn own_look(game: &mut ClientGame<'_>, own: OwnLook) {
+    (game.yaw, game.pitch) = own.look;
+    game.client.mobile.touch_aim = own.aim;
+    if let Some(remote) = game.client.remote.as_mut() {
+        remote.starling.steer_yaw = own.steer;
+    }
 }
 
 // The open menu's sliders and text fields as the game's own focus targets, so a finger drags the first sideways and
@@ -208,6 +494,8 @@ pub(super) fn targets(s: &State) {
         widgets::target_as(on_screen(editor_rect(s.gui.view_w, s.gui.view_h)), Kind::Field);
         return;
     }
+    let search = if super::sunset_dashboard::on() { super::sunset_dashboard::search_rect(s) } else { search_field(s.gui.view_w) };
+    widgets::target_as(on_screen(search), Kind::Field);
     for (r, hit) in gui_rows(s) {
         match hit {
             Hit::Setting(i, j) => {
@@ -240,7 +528,13 @@ fn touch_buttons(game: &mut ClientGame<'_>) {
     if !CHECKED.fetch_add(1, Ordering::Relaxed).is_multiple_of(60) {
         return;
     }
-    let key = game.native_mod_key(ID, MENU_KEY, MENU_DEFAULT);
+    // Not a Shift or Control: the game's touch buttons make those Sneak and Sprint, and tell no mod.
+    let usable = |k: &String| !k.ends_with(".shift") && !k.ends_with(".control");
+    let first = game.native_mod_key(ID, MENU_KEY, MENU_DEFAULT);
+    let second = game.native_mod_key(ID, MENU2_KEY, MENU2_DEFAULT);
+    let Some(key) = [first, second].into_iter().map(|k| k.to_string()).find(usable) else {
+        return;
+    };
     let made = game.native_setting(ID, MADE).is_some();
     let buttons = &mut game.client.mobile.controls.settings.custom_buttons;
     match buttons.iter_mut().find(|b| b.custom_label == MENU_LABEL) {

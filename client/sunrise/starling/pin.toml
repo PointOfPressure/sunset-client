@@ -7,6 +7,12 @@ ndk = "28.2.13676358"
 
 # No counterpart in Starling (removed, or a signature or file Starling will not slot).
 skip_mixins = [
+    "patches",  # font.rs needs ab_glyph, which Starling's patch crate does not link
+    "menu_blur",  # menu_blur.rs needs wgpu, which Starling's patch crate does not link
+    "debug_chat",  # chat.rs needs sunrise_command, which Starling's patch crate does not link
+    "server_scan_config_channel",  # net.rs needs crate::raw_payloads, a facade re-export Starling's patch crate lacks
+    "atmosphere_rebuild",  # starling_release, below
+    "sunset_relog",  # starling_relog, below
     "gui_move_incoming_boundary",  # the game build gives it no replacement slot
     "pretick",  # by a mod API event instead (src/starling.rs)
     "sky_shown",  # it is not replaceable: `const`, `async`, `unsafe`, `self` by value, `impl Trait`
@@ -18,23 +24,11 @@ skip_mixins = [
     "zoom-turn",  # by a mod API event instead (src/starling.rs)
     "turn",  # by a mod API event instead (src/starling.rs)
     "swing-hand",  # no Starling counterpart
-    "boat-ride",  # E_INVALID_HELPER: cancellable hook helper must return core::ops::ControlFlow<Tar
-    "liquid_pick",  # no Starling counterpart
+    "liquid_pick",  # by a mod API event instead (src/starling.rs)
     "portal_before",  # its call moved into an #[inline(always)] function
     "portal_after",  # its call moved into an #[inline(always)] function
-    "reach",  # targets CommonGame::reach in sunrise-gameplay-common, which cannot see ClientGam
-    "wall_hit",  # no Starling counterpart
-    "fog",  # targets sunrise_client_render: Starling's patch crate for it lacks the crate's o
-    "overlay",  # targets sunrise_client_render: Starling's patch crate for it lacks the crate's o
-    "pause_dark",  # targets sunrise_client_render: Starling's patch crate for it lacks the crate's o
-    "menu_blur",  # targets sunrise_client_render: Starling's patch crate for it lacks the crate's o
-    "patches",  # targets sunrise_client_render: Starling's patch crate for it lacks the crate's o
-    "sent_look",  # E_UNSUPPORTED_MACRO: the target body uses `vec!`, but the macro is outside the v
-    "vanish_completions",  # E_INVALID_BINDING: binding 'data' must be a target parameter or its explicit bor
-    "server_scan_config_channel",  # copies sunrise_client_lib::net, whose `crate::raw_payloads` is a facade re-expor
-    "atmosphere_stars",  # E_INVALID_HELPER: cancellable hook helper must return core::ops::ControlFlow<Tar
+    "wall_hit",  # by a mod API event instead (src/starling.rs)
     "chunk_packet",  # no Starling counterpart
-    "debug_chat",  # targets sunrise_client_render: Starling's patch crate for it lacks the crate's o
     "mount_hearts",  # no Starling counterpart
     "multitask_click",  # by a mod API event instead (src/starling.rs)
     "mouse_key",  # by a mod API event instead (src/starling.rs)
@@ -48,9 +42,6 @@ skip_mixins = [
     "settings",  # the game build gives it no replacement slot
     "click",  # the game build gives it no replacement slot
     "crosshair_draw",  # no Starling counterpart
-    "atmosphere_rebuild",  # E_INVALID_BINDING: binding 'game' must match helper parameter name and type in d
-    "water_opacity",  # targets sunrise_client_render: Starling's patch crate for it lacks the crate's o
-    "sunset_relog",  # E_INVALID_BINDING: binding 'game' must match helper parameter name and type in d
 ]
 # Starling has no inventory sorting.
 # Overlay sources (src/) that stand in for Sunset's file of the same name.
@@ -166,6 +157,48 @@ kind = "HEAD"
 helper = "src/mixins/starling_move_after.rs"
 bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
 
+[replace.vanish_completions]
+target = "sunrise_client_gameplay::game::client_side::remote_client::commands::crate::game::ClientGame::handle_command_suggestions"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_completions.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }, { name = "packet", ty = "&CommandSuggestions", value = "&packet" }]
+
+[replace.sent_look]
+target = "sunrise_client_gameplay::game::client_side::remote_client::sync::crate::game::ClientGame::remote_send_state"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_look.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }, { name = "input", ty = "u8", value = "input" }]
+
+[replace.boat-ride]
+target = "sunrise_client_gameplay::game::client_side::remote_vehicles::crate::game::ClientGame::remote_ride"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_boat.rs"
+bindings = [{ name = "this", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }, { name = "keys", ty = "Keys", value = "keys" }]
+
+[replace.atmosphere_stars]
+target = "sunrise_client_gameplay::game::client_side::frame_geometry::crate::game::ClientGame::celestial_geometry"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_stars.rs"
+bindings = [{ name = "game", ty = "&crate::game::ClientGame<'_>", value = "&*self" }, { name = "sky", ty = "&sunrise_level::environment::Sky", value = "sky" }, { name = "rain", ty = "f32", value = "rain" }]
+
+[replace.reach]
+target = "sunrise_gameplay_common::game::crate::game::CommonGame::reach"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_reach.rs"
+bindings = [{ name = "common", ty = "&crate::game::CommonGame", value = "&*self" }]
+
+[replace.overlay]
+target = "sunrise_client_render::screen_effects::ScreenEffects::build"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_overlay.rs"
+bindings = [{ name = "this", ty = "&ScreenEffects", value = "&*self" }, { name = "input", ty = "&ScreenInputs<'_>", value = "input" }]
+
 [replace.noslow]
 target = "sunrise_game_data::move_input::modify_input"
 kind = "HEAD"
@@ -176,6 +209,21 @@ bindings = [
     { name = "item_use", ty = "Option<f32>", value = "item_use" },
     { name = "sneaking", ty = "Option<f32>", value = "sneaking" },
 ]
+
+[[extra]]
+id = "starling_release"
+target = "sunrise_client_gameplay::game::client_side::render_settings::crate::game::ClientGame::rebuild_renderer"
+kind = "HEAD"
+helper = "src/mixins/starling_release.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[[extra]]
+id = "starling_relog"
+target = "sunrise_client_gameplay::game::client_side::remote_client::connection::crate::game::ClientGame::follow_retry"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_relog.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
 
 [[module]]
 id = "starling_events"

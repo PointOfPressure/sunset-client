@@ -9,6 +9,7 @@ pub use {ab_glyph, naga, pollster, wgpu};
 
 use crate::bridge::{Hook, Ptr};
 use mod_api::ClientHost;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub trait Events: Sync {
     /// Before a client tick.
@@ -21,10 +22,30 @@ pub trait Events: Sync {
     fn typed(&self, game: Ptr, c: char) -> bool;
     /// The wheel (or a finger's scroll) over a screen, in steps; true takes it.
     fn wheel(&self, game: Ptr, steps: f32) -> bool;
+    /// A key went down after the game had it, from wherever it came.
+    fn input_key(&self, game: Ptr, key: &str);
+    /// The game picked what the crosshair is on: Reach, Liquid Interact and Hit Through Walls pick again.
+    fn pick(&self, game: Ptr, event: &mut mod_api::ClientPickEvent<'_>);
+    /// Before a frame is drawn, after its packets and ticks.
+    fn frame(&self, game: Ptr);
+    /// Whether this layer of the game's HUD is left out.
+    fn hides_layer(&self, layer: &str) -> bool;
     /// The view's zoom: what divides the field of view.
     fn zoom(&self, game: Ptr) -> Option<f32>;
     /// The view is about to turn by `by` (the mouse, a finger, a pad): the zoom slows it, and a free camera takes it.
     fn turn(&self, game: Ptr, by: [f64; 2]) -> [f64; 2];
+}
+
+// Reach's extra blocks (f64 bits; u64::MAX: off), for the reach hook, which only sees what both sides of the game share.
+static REACH_EXTRA: AtomicU64 = AtomicU64::new(u64::MAX);
+
+pub fn reach_extra() -> Option<f64> {
+    let bits = REACH_EXTRA.load(Ordering::Relaxed);
+    (bits != u64::MAX).then(|| f64::from_bits(bits))
+}
+
+pub fn set_reach_extra(extra: Option<f64>) {
+    REACH_EXTRA.store(extra.map_or(u64::MAX, f64::to_bits), Ordering::Relaxed);
 }
 
 pub static EVENTS: Hook<&'static dyn Events> = Hook::new();
