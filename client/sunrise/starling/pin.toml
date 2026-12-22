@@ -9,39 +9,39 @@ ndk = "28.2.13676358"
 skip_mixins = [
     "patches",  # font.rs needs ab_glyph, which Starling's patch crate does not link
     "menu_blur",  # menu_blur.rs needs wgpu, which Starling's patch crate does not link
-    "debug_chat",  # chat.rs needs sunrise_command, which Starling's patch crate does not link
+    "debug_chat",  # each frame instead (game/starling_events.rs chat_lines)
     "server_scan_config_channel",  # net.rs needs crate::raw_payloads, a facade re-export Starling's patch crate lacks
     "atmosphere_rebuild",  # starling_release, below
     "sunset_relog",  # starling_relog, below
     "gui_move_incoming_boundary",  # the game build gives it no replacement slot
     "pretick",  # by a mod API event instead (src/starling.rs)
-    "sky_shown",  # it is not replaceable: `const`, `async`, `unsafe`, `self` by value, `impl Trait`
+    "sky_shown",  # by a mod API event instead (src/starling.rs)
     "press",  # by a mod API event instead (src/starling.rs)
-    "sort_draw",  # no Starling counterpart
-    "sort_press",  # no Starling counterpart
-    "sort",  # no Starling counterpart
+    "sort_draw",  # with sort
+    "sort_press",  # with sort
+    "sort",  # no Starling counterpart: Client Sort says so
     "zoom-fov",  # by a mod API event instead (src/starling.rs)
     "zoom-turn",  # by a mod API event instead (src/starling.rs)
     "turn",  # by a mod API event instead (src/starling.rs)
-    "swing-hand",  # no Starling counterpart
+    "swing-hand",  # by a mod API event instead (src/starling.rs)
     "liquid_pick",  # by a mod API event instead (src/starling.rs)
-    "portal_before",  # its call moved into an #[inline(always)] function
-    "portal_after",  # its call moved into an #[inline(always)] function
+    "portal_before",  # its call moved into an #[inline(always)] function: Portals says so
+    "portal_after",  # with portal_before
     "wall_hit",  # by a mod API event instead (src/starling.rs)
-    "chunk_packet",  # no Starling counterpart
-    "mount_hearts",  # no Starling counterpart
+    "chunk_packet",  # no Starling counterpart: New Chunks (by liquids only) and Player Activity Detector say so
+    "mount_hearts",  # no Starling counterpart: HUD says so
     "multitask_click",  # by a mod API event instead (src/starling.rs)
     "mouse_key",  # by a mod API event instead (src/starling.rs)
     "tab_marks_local",  # it is not replaceable: `const`, `async`, `unsafe`, `self` by value, `impl Trait`
     "screen_keys",  # by a mod API event instead (src/starling.rs)
-    "equip-legacy",  # no Starling counterpart
-    "hunger_bars",  # no Starling counterpart
-    "mount_xp",  # E_UNSUPPORTED_CONTROL_FLOW: RETURN cannot cover implicit exits through `?`; use 
-    "crosshair_rect",  # no Starling counterpart
-    "debug_chat_signed",  # no Starling counterpart
-    "settings",  # the game build gives it no replacement slot
-    "click",  # the game build gives it no replacement slot
-    "crosshair_draw",  # no Starling counterpart
+    "equip-legacy",  # in equip_hold.rs instead (the patch)
+    "hunger_bars",  # no Starling counterpart: HUD says so
+    "mount_xp",  # a `?` leaves the function early, which RETURN cannot cover: HUD says so
+    "crosshair_rect",  # by a mod API event instead (src/starling.rs): the whole layer, so the attack indicator goes too
+    "debug_chat_signed",  # with debug_chat: every new line is read, signed or not
+    "settings",  # the native Options page; the click GUI has every setting
+    "click",  # with settings
+    "crosshair_draw",  # by a mod API event instead (src/starling.rs)
 ]
 # Starling has no inventory sorting.
 # Overlay sources (src/) that stand in for Sunset's file of the same name.
