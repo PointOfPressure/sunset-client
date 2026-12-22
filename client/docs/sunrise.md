@@ -89,7 +89,7 @@ The Horizon launcher and release pipeline stay unchanged.
 [Starling Preview](https://github.com/starling-client/starling/blob/511d57422638d7464c77709079d055b39535a23a/README.md#mods)
 uses a [native build service](https://github.com/starling-client/starling/blob/511d57422638d7464c77709079d055b39535a23a/crates/sunrise-client/src/game/starling/native_builds.rs).
 Its hosted native route targets ARM64 and compiles the active mod set for the exact app build.
-The desktop source package alone cannot supply the Android game library. No Android runtime was tested.
+The desktop source package alone cannot supply the Android game library.
 
 `python3 client/tools/sunrise.py OUT.smod --target starling` makes the Starling package. `client/sunrise/starling/pin.toml`
 layers its targets, skips, module files and name rewrites (`ClientGame`, `sunrise_client_lib`) over the nightly pin; the
@@ -106,8 +106,8 @@ checks out the pinned Starling commit, applies `client/sunrise/starling/game/*.p
 ours), stages the game as Starling's store base does and runs `tools/android_native_sdk.py mods` (x86_64 by default;
 Starling's Rust and NDK pins). Its logs are in `WORK/logs`. `CARGO_TARGET_DIR` may name a shared target folder.
 
-It compiles against Starling 0.9.3 but has not been run on a device. `pin.toml` lists each skipped hook with its reason;
-the skipped ones include the HUD, menu input and tick hooks, so most of the interface waits for those to be redone.
+It runs in an x86_64 Android emulator and has not been run on a phone. `pin.toml` lists each skipped hook with its reason.
+The current state, the emulator scripts and the next steps are in [tools/android](../tools/android/README.md).
 
 ## Check a pin
 

@@ -1,0 +1,63 @@
+PASS Speed - walking 4.32 blocks/s; Vanilla speed 5.6: 5.60, 10: 10.00; sneaking 1.30, 10.00 with When sneaking; moves 0.000 the tick after letting go; Strafe 7.42; Timer 2 while moving: 37 ticks/s; off again 4.32
+PASS Speed (Bhop) - walking 4.32 blocks/s; Bhop Hop speed 11: 8.84, 15: 11.45; hop height 1.25 (Hop height 0.42), 0.70 (0.3); moved 0.000 the tick after letting go
+PASS Sprint - walking 4.32 blocks/s, 5.61 with Sprint (1.30x), off again 4.32
+PASS Auto Walk - 4.32 blocks/s straight ahead, 0.00 blocks after it went off
+PASS Flight - Abilities, Speed 0.1: across 21.7 blocks/s, up 15.0; Speed 0.05: across 10.8, up 7.5; Velocity, Speed 0.1: across 19.6, up 10.0, 20.0 with Vertical speed match; hovering moves at most 0.000 in 2 s; off: falls at 20.4
+PASS Flight (no fall damage, level hover) - hovered +0.046 blocks in 5 s, health 20.0 after flying up 46 and sneaking down
+PASS No Fall - 12-block fall costs 9 health without, 0 with, 9 with it off again; a 3-block fall 0
+PASS No Fall (No ground) - 12-block fall costs 0 health with No ground on
+PASS No Fall (Air place) - lost 0 health, came to rest 9.0 blocks up on 3 placed block(s)
+PASS No Fall (Place: water bucket) - lost 0 health; water picked back up: True (0 water left)
+PASS No Fall (after Flight) - health 20.0 after Flight went off 63 blocks up
+PASS No Fall (heights) - health lost from each height: 4: 0, 8: 0, 16: 0, 32: 0, 64: 0, 128: 0, 200: 0, 300: 0
+PASS No Fall (surfaces) - health lost landing from 40 blocks: slab: 0, beside water: 0, shallow water: 0, ladder: 0, block edge: 0
+FAIL No Fall (after other modules) - health lost: Flight off 30 blocks up: 0, speed: 0, velocity: 0, blink: 0, antihunger: 0, criticals: 0, step: 0, teleport mid-fall: 0, elytra: 20; the glide landed +0.0 blocks from the platform's top
+PASS No Fall (respawn and other worlds) - health lost: right after respawn: 0, the Nether: 0, back, at once: 0 (was in minecraft:the_nether)
+SKIP No Fall (high ping and lag spikes) - servers only
+PASS No Fall (200 drops) - 200 drops in 19 min, 0 hurt; worst: 0 health (none)
+PASS Fall count (No Fall off) - health lost: plain 12 blocks: 9, Anti Hunger: 8 jumps, a block broken, off: 0, No ground: 12 blocks, then off: 0, No ground: 12 blocks, then Flight: 0, Flight on 20 blocks into a fall: 0, No Fall on 20 blocks into a fall: 0; the server's count after: 48.88364815711975
+PASS Step height - z 8.8 over 2 blocks at Height 2.25; Active when Sneaking: 2.7 walking, 7.2 sneaking
+PASS Glide - falls at 2.50 blocks/s with Fall speed 2.5, 5.00 with 5; 41.9 without, 25.7 off again
+PASS Spider - climbs 4.0 blocks/s with Climb speed 0.2, 8.0 with 0.4, 0.0 off
+PASS High Jump - jump 1.25 blocks high; Multiplier 2: 4.31 (a 0.84 jump: 4.34), 3: 8.93 (8.93); off again 1.25
+PASS Safe Walk - walking at the edge: stopped at z 17.30, y +1.00; off: fell to y -17.8
+FAIL Parkour - off: fell off None past the edge, landed False; past the edge at take-off walking [None, None, None], sprinting [None, None, None], with Speed [None, None], at 7 b/s [None, 0.35]; widest gap cleared walking 0, sprinting 0, with Speed 0, at 7 b/s 0; Early takes off None past the edge; Only while sprinting: a 1-block gap walking cleared False, sprinting False
+PASS Step - z 2.7 blocked by a block, 9.1 with Step, 2.7 at a 2-block wall, 2.7 off again
+PASS Auto Jump - reached z 7.6 past a 1-block wall, 2.7 off
+FAIL Long Jump - one walking jump covers 2.76 blocks, 3.19 with Long Jump, 2.03 off again
+PASS Air Jump - a jump in mid-air: +1.25 blocks in 4 ticks with Air Jump, -4.86 off
+PASS Velocity (knockback) - a husk's hit pushes you 0.99 blocks (0.60 up); Velocity at 0: 0.00 (0.00); at 0.5: 0.37 (0.06); Knockback off: 0.99; off again 0.99
+PASS Velocity (liquids, entities, sinking) - flowing water carries you 0.28 blocks in 1 s, 0.00 with Velocity, 0.17 at Liquids horizontal 0.5; a pig inside you shoves you 0.58 in 0.5 s, 0.00 with Velocity; in deep water you sink 0.54 in 1 s, +0.00 with Sinking
+PASS Timer - 20.0 ticks/s; Multiplier 2: 39.5, 3: 59.8; off again 20.3
+PASS No Render (blindness) - brightness 0.15 blinded, 0.59 with No Render, 0.10 with Hide blindness off, 0.10 with it off
+PASS No Render (water) - brightness 0.28 in water, 0.36 with No Render, 0.30 with it off
+PASS Menu dim (inventory) - brightness 0.35 behind the inventory with Menu dim on, 0.55 off
+PASS Menu dim (pause menu) - floor 124, 93 behind the pause menu with Menu dim on, 125 off
+PASS Menu dim (GUI scales) - scale 2: 0.31 -> 0.60, scale 4: 0.36 -> 0.57
+PASS Snap Tap - (A, then A+D, then D let go, then W+S; blocks moved, most moves a tick, kicks): off (2.36, 0.01, 2.36, 0.01, None, 0), on (2.36, -2.13, 2.13, -2.11, None, 0); A+D behind the inventory with GUI Move: -2.33
+PASS GUI Move - walks 4.32 blocks/s with the inventory open (the game's walking speed), 0.00 off
+SKIP GUI Move (GrimAC prediction and packet order) - needs tools/probe
+SKIP GUI Move (GrimAC shift and empty close) - needs tools/probe
+SKIP GUI Move (pause menu) - single player stops the world behind the pause menu: nothing can move there
+PASS GUI Move (not in chat) - walked 0.00 blocks with the chat open
+FAIL GUI Move tells the server its keys - error: TypeError('stat: path should be string, bytes, os.PathLike or integer, not NoneType')
+SKIP GUI Move walks like walking - needs the probe
+PASS GUI Move (with Flight) - flew 21.8 blocks/s with the inventory open (Flight's Abilities at Speed 0.1), 20.0 in Velocity mode
+PASS GUI Move (sprinting) - blocks/s with the inventory open (sprinting / the server says so, None: it cannot say): Ctrl held 5.61 (True/True), already sprinting 5.61 (True/True), Sprint module 5.61 (True/True); GUI Move's Sprint off: 4.32 (False/False)
+SKIP Search + Enter - needs real keys (OFFSCREEN=0): horizon-ctl's key never reaches Sunset's menu
+FAIL Panic (ends Sunset for the session, runs last) - listed before False, HUD before True; after .panic: sprinting False, HUD False, Sunset said [], Options > Mods without it True, plugin bus not staged, still connected True; Baritone staged True, active before False, input released/no drift True
+PASS Panic: lifecycle and stale work -
+FAIL Profiles (module) - not saved: [] then ''
+FAIL Profiles - loaded: '', after .profile load before-load: ''; export: []; import: []; broken file: []; bad name: []; list: []
+FAIL Profile round trip (every setting survives a load) - 1136 settings changed, 2501 lines; lost after the load: ['killaura.on: true -> false', 'killaura.version: 1.8 -> 1.9+', 'killaura.preset: Ghost -> Custom', 'killaura.range: 6 -> 4.5', 'killaura.attackrange: 6 -> 3', 'killaura.wallsrange: 6 -> 3.5', 'killaura.autodisable: true -> false', 'killaura.maxtargets: 5 -> 1', 'killaura.attackmode: Multi -> Single', 'killaura.targetlock: true -> false', 'killaura.targetswitchdelay: 40 -> 0', 'killaura.priority: Smart -> Lowest distance']; presets {'scaffold.preset': 'Custom', 'killaura.preset': 'Custom', 'inventorymanager.preset': 'Custom', 'autosign.anticheat': 'Grim'}
+FAIL Preset picks fill in, profile loads don't - hand pick (off): ok, load keeps: FAILED, aura pick: ok, aura load keeps: FAILED, inventory load keeps: ok; scaffold after load {'scaffold.preset': 'Blatant', 'scaffold.movementcorrection': 'Silent', 'scaffold.samey': 'Off', 'scaffold.keepy': 'Off'}
+FAIL Relog command - invalid delays rejected: False; single player stays open: False
+SKIP Modules - needs real keys (OFFSCREEN=0): horizon-ctl's key never reaches Sunset's menu
+FAIL Profile copy, paste and name clashes - copy: ''; paste: ''; again: ''; keep: ''; replace: ''; import alone: '' then ''; import taken: ''; keep: ''; list: ''
+PASS Panic: lifecycle and stale work -
+FAIL Profiles menu (Import tab, a name that is taken, Paste a profile) - after a free name: []; taken, Keep both: []; taken, Replace: [] then '', ''; Paste a profile: [] (shot shots/profiles_import_ask.png)
+FAIL ClickGUI Fit to screen (the panels keep their width) - scale 0.667 (GUI 427 wide): the click at 21,37 turned on [] with Fit to screen, [] without
+FAIL Old profile converts - import [], load []; Chest Stealer []; Step []; Mine Through Mobs []; Modules on: []; Hit Through Walls []; on: []
+FAIL Presets - list []; preview []; unchanged before apply: False; applied: False ([]); undone: False; from the menu: None (shot shots/preset_preview.png)
+FAIL ClickGUI Dashboard (look and frame cost) - no game thread found
+FAIL ClickGUI Dashboard (one-line settings, picks side by side, a search's settings, Legacy) - {'slider': None, 'pick': '', 'search': None, 'legacy pick': ''}
