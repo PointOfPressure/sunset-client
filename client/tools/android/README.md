@@ -36,7 +36,7 @@ binary (the nightly-2026-11-20-0a875da launcher build's was used). Run-time file
 
 ```sh
 export ANDROID_HOME=~/Android/sdk RUSTUP_TOOLCHAIN=1.99.1 CARGO_TARGET_DIR=~/target-starling
-python3 client/tools/starling.py WORK --abi x86_64 --smod WORK/sunset.smod
+python3 client/tools/starling.py WORK --abi x86_64
 (cd WORK/source && RUSTFLAGS="-C prefer-dynamic" python3 packaging/android/build_apk.py --no-build --dev --abi x86_64)
 ```
 
