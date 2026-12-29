@@ -89,7 +89,25 @@ The Horizon launcher and release pipeline stay unchanged.
 [Starling Preview](https://github.com/starling-client/starling/blob/511d57422638d7464c77709079d055b39535a23a/README.md#mods)
 uses a [native build service](https://github.com/starling-client/starling/blob/511d57422638d7464c77709079d055b39535a23a/crates/sunrise-client/src/game/starling/native_builds.rs).
 Its hosted native route targets ARM64 and compiles the active mod set for the exact app build.
-The desktop source package alone cannot supply the Android game library. No Android runtime was tested.
+The desktop source package alone cannot supply the Android game library.
+
+`python3 client/tools/sunrise.py OUT.smod --target starling` makes the Starling package. `client/sunrise/starling/pin.toml`
+layers its targets, skips, module files and name rewrites (`ClientGame`, `sunrise_client_lib`) over the nightly pin; the
+nightly package doesn't change. On top of the rewrites it adds:
+
+- `starling/src/game/starling.rs`, the adapter: what the split game no longer has as one call (mouse button state, click
+  counts, the forced block hit, Fullbright's lightmap, containers, data folders) and, in its `prelude`, Starling's extension
+  traits, brought into every module. `starling/src/game/input_queue.rs` replaces Sunset's file of that name.
+- `starling/patches/starling.patch`, applied last, for call sites that differ in more than a name. A change to one of those
+  lines in `client/sunset` stops generation until the patch is updated.
+
+`python3 client/tools/starling.py WORK [--mirror CLONE] [--abi arm64-v8a]` builds it the way Starling's Compile does: it
+checks out the pinned Starling commit, applies `client/sunrise/starling/game/*.patch` if there are any (0.9.3 has all of
+ours), stages the game as Starling's store base does and runs `tools/android_native_sdk.py mods` (x86_64 by default;
+Starling's Rust and NDK pins). Its logs are in `WORK/logs`. `CARGO_TARGET_DIR` may name a shared target folder.
+
+It runs in an x86_64 Android emulator and has not been run on a phone. `pin.toml` lists each skipped hook with its reason.
+The current state, the emulator scripts and the next steps are in [tools/android](../tools/android/README.md).
 
 ## Check a pin
 

@@ -127,6 +127,61 @@ class SunriseTests(unittest.TestCase):
                 sunrise.generate(archive)
             self.assertEqual(sunrise.read(sunrise.SOURCE / "horizon-mod.toml"), self.text)
 
+    def test_starling_layer_retargets_skips_and_rewrites(self):
+        nightly = sunrise.load_pin("nightly")
+        starling = sunrise.load_pin("starling")
+        layer = tomllib.loads(sunrise.read(sunrise.PORT / "starling" / "pin.toml"))
+        self.assertEqual(starling["sunrise"], layer["starling"])
+        self.assertNotEqual(starling["sunrise"], nightly["sunrise"])
+        self.assertFalse(set(layer["targets"]) & set(layer["skip_mixins"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = sunrise.generate(Path(tmp) / "starling.smod", target="starling")
+            rows = {r["id"]: r for r in mod["native"]["mixin"]}
+            self.assertFalse(set(rows) & set(layer["skip_mixins"]))
+            for hook, target in layer["targets"].items():
+                if hook in rows:
+                    self.assertEqual(rows[hook]["target"], target)
+            self.assertFalse(any(r["target"].startswith("horizon_client::") for r in rows.values()))
+            with zipfile.ZipFile(Path(tmp) / "starling.smod") as z:
+                files = {f: z.read(f) for f in z.namelist()}
+            sources = b"".join(text for f, text in files.items() if f.endswith(".rs"))
+            self.assertNotIn(b"sunrise_client::game::", sources)
+            self.assertNotIn(b"crate::game::Game<", sources)
+            self.assertIn(b"game.client.", sources)
+            # The adapter is a module of its own and every module of Sunset's sees its traits.
+            overlay = sunrise.PORT / "starling"
+            for path in (overlay / "src").rglob("*.rs"):
+                name = path.relative_to(overlay).as_posix()
+                self.assertEqual(files[name].decode(), sunrise.read(path))
+            self.assertEqual({r["id"] for r in layer["module"]} - {r["id"] for r in mod["native"]["module"]}, set())
+            for name in {r["source"] for r in mod["native"]["module"]}:
+                if not (overlay / name).is_file():
+                    self.assertEqual(files[name].decode().count(layer["prelude"]) >= 1, True, name)
+            dependencies = tomllib.loads(files["Cargo.toml"].decode())["dependencies"]
+            self.assertEqual({k: dependencies.get(k) for k in layer["dependencies"]}, layer["dependencies"])
+
+    def test_starling_overlay_never_shadows_a_source_silently(self):
+        pin = sunrise.load_pin("starling")
+        pin["replace_sources"] = []
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "input_queue.rs"):
+            sunrise.stage(Path(tmp), sunrise.manifest(self.text, pin), pin)
+
+    def test_prelude_goes_after_inner_attributes(self):
+        line = "use a::b;"
+        self.assertEqual(sunrise.with_prelude("// c\n#![allow(x)]\n\n/// Doc.\nfn f() {}\n", line),
+                         "// c\n#![allow(x)]\n\nuse a::b;\n/// Doc.\nfn f() {}\n")
+        self.assertEqual(sunrise.with_prelude("fn f() {}\n", ""), "fn f() {}\n")
+
+    def test_nightly_target_ignores_the_starling_layer(self):
+        nightly = sunrise.load_pin("nightly")
+        self.assertEqual((nightly["rewrites"], nightly["helper_rewrites"], nightly["module_files"]), ([], [], {}))
+        self.assertFalse(nightly["overlay"] or nightly["modules"] or nightly["prelude"] or nightly["dependencies"]
+                         or nightly["replace_sources"] or nightly["late_patches"])
+        self.assertEqual(nightly["sunrise"], self.pin["sunrise"])
+        mod = sunrise.manifest(self.text, nightly)
+        self.assertFalse(any("ClientGame" in r["target"] or "client_gameplay" in r["target"]
+                             for r in mod["native"]["mixin"]))
+
     def test_never_generates_inside_source_trees(self):
         for root in (sunrise.PORT, sunrise.SOURCE):
             with self.subTest(root=root), self.assertRaisesRegex(ValueError, "outside"):

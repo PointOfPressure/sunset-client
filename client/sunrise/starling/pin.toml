@@ -1,0 +1,319 @@
+# Starling (Android) build of the Sunrise package, layered over ../pin.toml by
+# `sunrise.py --target starling`; built by tools/starling.py. Starling 0.9.3 (tag v0.9.3).
+starling = "e8f7d1528fd3384287110e52b62f770e0bae0df6"
+repository = "https://github.com/starling-client/starling"
+rust = "1.99.1"
+ndk = "28.2.13676358"
+
+# No counterpart in Starling (removed, or a signature or file Starling will not slot).
+skip_mixins = [
+    "patches",  # font.rs needs ab_glyph, which Starling's patch crate does not link
+    "menu_blur",  # menu_blur.rs needs wgpu, which Starling's patch crate does not link
+    "debug_chat",  # each frame instead (game/starling_events.rs chat_lines)
+    "server_scan_config_channel",  # net.rs needs crate::raw_payloads, a facade re-export Starling's patch crate lacks
+    "atmosphere_rebuild",  # starling_release, below
+    "sunset_relog",  # starling_relog, below
+    "gui_move_incoming_boundary",  # the game build gives it no replacement slot
+    "pretick",  # by a mod API event instead (src/starling.rs)
+    "sky_shown",  # by a mod API event instead (src/starling.rs)
+    "press",  # by a mod API event instead (src/starling.rs)
+    "sort_draw",  # with sort
+    "sort_press",  # with sort
+    "sort",  # no Starling counterpart: Client Sort says so
+    "zoom-fov",  # by a mod API event instead (src/starling.rs)
+    "zoom-turn",  # by a mod API event instead (src/starling.rs)
+    "turn",  # by a mod API event instead (src/starling.rs)
+    "swing-hand",  # by a mod API event instead (src/starling.rs)
+    "liquid_pick",  # by a mod API event instead (src/starling.rs)
+    "portal_before",  # its call moved into an #[inline(always)] function: Portals says so
+    "portal_after",  # with portal_before
+    "wall_hit",  # by a mod API event instead (src/starling.rs)
+    "chunk_packet",  # no Starling counterpart: New Chunks (by liquids only) and Player Activity Detector say so
+    "mount_hearts",  # no Starling counterpart: HUD says so
+    "multitask_click",  # by a mod API event instead (src/starling.rs)
+    "mouse_key",  # by a mod API event instead (src/starling.rs)
+    "tab_marks_local",  # it is not replaceable: `const`, `async`, `unsafe`, `self` by value, `impl Trait`
+    "screen_keys",  # by a mod API event instead (src/starling.rs)
+    "equip-legacy",  # in equip_hold.rs instead (the patch)
+    "hunger_bars",  # no Starling counterpart: HUD says so
+    "mount_xp",  # a `?` leaves the function early, which RETURN cannot cover: HUD says so
+    "crosshair_rect",  # by a mod API event instead (src/starling.rs): the whole layer, so the attack indicator goes too
+    "debug_chat_signed",  # with debug_chat: every new line is read, signed or not
+    "settings",  # the native Options page; the click GUI has every setting
+    "click",  # with settings
+    "crosshair_draw",  # by a mod API event instead (src/starling.rs)
+]
+# Starling has no inventory sorting.
+# Overlay sources (src/) that stand in for Sunset's file of the same name.
+replace_sources = ["src/game/input_queue.rs"]
+skip_modules = ["sort_buttons"]
+
+# Python regular expressions over the staged sources: the game crate is split, its client
+# half is ClientGame, and sunrise_client_lib is the shell's library facade.
+rewrites = [
+    ["\\bsunrise_client::game::", "crate::game::"],
+    ["\\bsunrise_client::(?!game\\b)", "sunrise_client_lib::"],
+    ["::Game\\b", "::ClientGame"],
+    ["(?<![\\w:])Game\\b", "ClientGame"],
+    # Values the client keeps: ClientGame::client, and in it some behind ClientOnly or ClientShared.
+    ["\\bgame(\\s*)\\.(?:creatures\\s*\\.\\s*)?(armor_stands|boats|bolts|breath_clouds|carts|crystals|cushions|dragon|dropped|falling|fangs|general|item_frames|knots|mobs|ominous_spawners|orbs|paintings|projectiles|rockets|sunrise_sim|tnts|tridents)\\b(?!\\s*\\()", "game\\1.entities.\\2"],
+    ["\\bgame(\\s*)\\.(adv_ui|agent|agent_control_on|agent_last|agent_pointer|alloc_mark|ambience|armor_stand_assets|arrow_model|async_particle_culler|audio|avatar|be_anims|bedrock_held|bedrock_items|bee_sounds|bee_stinger_model|block_display_parts_scratch|block_editor|block_entity_reach|boat_models|book|book_last_click|border_renderer|border_section|border_state|boss_overlay|bundle_mouse|camera_type|capture_mode|captured|cart_models|cart_sounds|catalog|chat_ui|clicks|client_inside|client_item_extension_owners|client_item_use|client_pack|client_pick|client_quit|client_reports|client_res|client_tasks|client_was_inside|clipboard|code_of_conduct|command_block_screen|command_prompt|connection_open|constructing_size_kind|container_buttons|container_owned_up|content_record|creation_read_started|creative_effect_tip|creative_hovered|creative_ignore_text|creative_screen|creative_search_named|crystal_model|cursor|cursor_icon|cushion_model|custom_sky|darkness_blend|death_focus|debug|debug_charts|debug_density|debug_entries|debug_fps_texts|debug_keys|debug_options|debug_paint|debug_refresh|debug_renderers|debug_renderers_version|debug_server_lines|demo_intro|destroying|dialogs|display_inline_profiles_scratch|display_visible_scratch|drag_button|dragon_model|drop_spam_throttler|drop_stack_queued|dropped_files|dynamic_lights|dynamic_resolution|dynamic_textures|entity_models|entity_motion|entity_motion_posed|entity_runs|entity_spans|entity_vertices|experience_display|explicit_particle_quads|expression_frame|extras|falling_vertices|files_offer|flight|focus_after_run|focus_lost|focus_screen|focused|fog|fps|fps_at|fps_frames|frame_attempted|frame_batch_reserved_quads|frame_clock|frame_drawn|frame_model|frame_stats|frame_ticks|frames|friends|fullscreen|gamemode_switcher|glint_frame|glow_frame_model|glow_map_frame_model|glowing_vertices|gpu_culling_auto|gpu_pass_detail|gpu_passes|gpu_utilization|guardian_look_scratch|gui|gui_ticks|hand_strength|hands_replaced|health_hud|heights|held_key_text|hotbar_pop|hud_layer_bounds|hud_layer_next|hud_status_heights|hud_status_heights_set|ime_allowed|ime_area|imports|inline_screenshot|input_mode|input_trace|instance_groups|integrated|integrated_starting|interactions|inv_clicks|inv_drag|item_activation|item_level_cache|jukebox_sounds|kept_block_entities|keys|lan_session|last_connection|last_device_recovery|last_input|last_inv_click|last_quick_moved|lent_level_random|lightning_seen|limiter|link_prompt|links_ui|live_scenes|loading_progress|loading_progress_at|locator_camera|lod|lod_blue_map|lod_covered_at|lod_level|lod_observe|lod_source_attempted|look|luminance|map_frame_model|map_patches|map_slots|memory_meter|menu_blur_kept|menu_focus|message|mining_crack|mobile|mod_clear_particles|mod_gpu|mod_keys|mod_screen|mod_settings_dirty|mod_sounds|mod_sounds_paused|mod_view_distances|model_copy_order|modifiers|mount_menu|mouse|moving_pistons_stale|music|music_layers|music_notes|music_toast_state|name_tag_layouts|narration|native_block_entity_draw|native_builds|native_camera_entity_eye|native_camera_frame|native_client_commands|native_leave|native_mod_screen|native_mod_screen_menu|native_shaders|nether_portal_client|now_playing|occlusion|options_from_title|options_to_world_options|os_cursor_hidden|own_skin|pack_folder|pack_frame_slots|pack_frame_state|pack_ids|pack_making|pack_reload|packet_holds|pad|panel|panorama_rotation|particles|pause_focus|pause_menu|pending_bench|pending_client_tasks|pending_entry|pending_initial_models|pending_pack_reload|pending_render_capture|pending_retry|pending_save|pending_screenshot|pending_uploads|pending_uploads_merge|pending_uploads_order|perf|perf_lab|physical_buttons|physical_keys|physical_presses|pickups|player_model|player_skin_slot|pointer_grab_request|polytone_post_ticks|posed_rotation|post_effects|predicted_equipment_modifiers|prepared_items|prepared_model_draws|present_mode_pending|previous|previous_eye|profile|profile_resolver|rain_sound_time|realm_session|recipe_ui|registered_debug_entries|regrab_on_refocus|rejected_keys|reload_overlay|remote|remote_clouds|remote_hooks|remote_knots|render_snapshot|rendered_mobs|renderer|repro|requested_camera_type|requested_post_effects_buf|resize_state|respawn_attributes|retry_due|riding_cart_sounds|riding_sound|right_click_emulation|rope_rot_old|run_component_harness|saved_for_background|saved_for_exit|saving_indicator|scope_scale|screen|screen_blur_requested|screen_fx|screen_grab|screen_parent_stack|screen_state|screenshot_sequence|see_through_collector|see_through_vertices|serve_integrated|server_packs|session_verifier|session_video|settings|shader_choice|shadow_only_vertices|sign_edit|skin_downloads|skin_frame|skin_models|skin_profiles|skin_slots|smooth_camera|social|sound_paused|spawners|spectated_post_effect|spectated_post_effect_active|spectator_gui|standalone_geometry|started|station_loom|station_ui|stats_overlay|stats_ui|stitching_block_atlas|streaming|subtitles|sway|synthetic_input|tab_list|test_highlights|text_display_vertices|text_displays|text_meshes|text_patches|text_selection|texture_ticks|tick_hit|tick_mob|tick_script|title|titles|toast_manager|tool_highlight|touch|transient_blocks|translucent_display_collector|trident_model|trim_slots|tutorial|ui_wait|unclaimed_modifiers|unclaimed_window|update_offer|upload_pace|vanilla_mappings|video_modes|view|view_arrival|view_frustum|visible_hands|was_fall_flying|was_playing|water_plane_memo|water_plane_scan|waypoint_styles|waypoints|weather_parameters|win|window|window_cursor|window_hovered|window_occluded|window_pointer_space|window_title|world_frames|world_geometry|world_icon|world_options|world_renderer_ready)\\b(?!\\s*\\()", "game\\1.client.\\2"],
+    ["\\bgame(\\s*)\\.ui\\s*\\.\\s*(chat|chat_screen|hide_gui|options)\\b", "game\\1.client.chat_ui.\\2"],
+    ["\\bgame(\\s*)\\.client\\.(pending_entry|pack_reload|server_packs|client_reports|command_prompt|dialogs|pending_initial_models|stitching_block_atlas|lod|lod_blue_map|video_modes|screen_state|window|renderer|skin_models|lent_level_random|live_scenes|debug_renderers|audio|particles|pickups|title|armor_stand_assets|text_displays|skin_downloads|recipe_ui|spawners|mod_screen|creative_screen|pending_screenshot|screenshot_sequence|pending_render_capture|pending_bench|client_item_use|pending_uploads|pending_uploads_merge|occlusion|async_particle_culler|flight|ui_wait|input_trace|repro|client_tasks|pending_client_tasks|world_options|command_block_screen|block_editor|registered_debug_entries|debug_entries|clipboard|pending_save|tab_list|adv_ui)\\b(?!\\s*(?:\\(|\\.0\\b))", "game\\1.client.\\2.0"],
+    # The mouse buttons are vanilla mappings now (see the adapter).
+    ["\\bgame\\.left = (\\w+);", "game.set_attack_down(\\1);"],
+    ["\\bgame\\.right = (\\w+);", "game.set_use_down(\\1);"],
+    ["\\bgame\\.left\\b(?!\\s*\\()", "game.attack_down()"],
+    ["\\bgame\\.right\\b(?!\\s*\\()", "game.use_down()"],
+    # Where the split game put them.
+    ["(?:crate::game|super(?:::super)*)::remote::(?=sunset_)", "crate::game::client_side::remote_client::"],
+    ["\\bsuper::(?:spear|fishing)::(?=sunset_)", "crate::game::"],
+    ["(?:crate::game|super(?:::super)*)::(Screen|Dim|Hit|view_vector|ray_box|interact_location|minecarts|execution_role|collision_source)\\b", "sunrise_gameplay_common::game::\\1"],
+    ["\\buse super::(?:super::)?\\{(?=[^{};]*\\b(?:ClientGame|Dim|Screen|minecarts)\\b)", "use crate::game::sunset_starling::scope::{"],
+    ["(?:crate::game|super)::Fluid\\b", "sunrise_items::blocks::Fluid"],
+    ["\\bsuper::BlockEntity\\b", "sunrise_client_lib::containers::BlockEntity"],
+    ["\\bsuper(?:::super)*::ClientGame\\b", "crate::game::ClientGame"],
+    ["\\bcrate::game::raw_backlog::", "crate::game::client_side::raw_backlog::"],
+    ["\\bsunrise_client_lib::logging::write_only\\((log::Level::\\w+), (.*)\\);", "sunrise_client_lib::logging::write_current(\\1, \\2, false);"],
+    ["\\bsunrise_protocol::buf::\\{Reader, Writer\\};", "{sunrise_core::vanilla_bytes::Writer, sunrise_protocol::buf::Reader};"],
+    # The core crate re-exports these (src/starling.rs).
+    ["(?<![\\w:])(wgpu|naga|ab_glyph|pollster)::", "::sunset_core::starling::\\1::"],
+]
+# Helpers and bindings run inside the game's copy of the target: name ClientGame in full.
+helper_rewrites = [["(?<![\\w:])ClientGame\\b", "crate::game::ClientGame"]]
+
+# The first line of every Sunset module: Starling's extension traits and the adapter.
+prelude = "use crate::game::sunset_starling::prelude::*;"
+
+# Patches over the staged sources, after the rewrites.
+patches = ["starling"]
+
+# Files Starling no longer indexes on the client side: the module goes into the game module.
+[module_files]
+"crates/sunrise-client/src/game/network/remote/mod.rs" = "crates/sunrise-client-gameplay/src/game/network/remote/mod_client.rs"
+"crates/sunrise-client/src/game/items/fishing.rs" = "crates/sunrise-client-gameplay/src/game.rs"
+"crates/sunrise-client/src/game/items/spear.rs" = "crates/sunrise-client-gameplay/src/game.rs"
+
+[module_files.prefix]
+"crates/sunrise-client/src/" = "crates/sunrise-client-gameplay/src/"
+
+# draw_item_model takes the item's model seed too.
+[replace.item_durability]
+target = "sunrise_client_gameplay::game::client_side::item_draw::crate::game::ClientGame::draw_item_model"
+kind = "HEAD"
+cancellable = true
+bindings = [
+    { name = "game", ty = "&crate::game::ClientGame<'_>", value = "&*self" },
+    { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
+    { name = "stack", ty = "&ItemStack", value = "stack" },
+    { name = "x", ty = "f32", value = "x" },
+    { name = "y", ty = "f32", value = "y" },
+    { name = "seed", ty = "i32", value = "seed" },
+]
+
+# HEAD hooks of the overlay's own, where Starling's function differs from the nightly's (src/mixins/starling_*.rs).
+[replace.hud]
+target = "sunrise_client_gameplay::game::client_side::extras::crate::game::ClientGame::draw_extras"
+kind = "HEAD"
+helper = "src/mixins/starling_hud.rs"
+bindings = [
+    { name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" },
+    { name = "batch", ty = "&mut sunrise_client::hud::HudBatch", value = "&mut *batch" },
+]
+
+[replace.chat_suggest_key]
+target = "sunrise_client_gameplay::game::client_side::chat::crate::game::ClientGame::chat_key_code"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_chat_key.rs"
+bindings = [
+    { name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" },
+    { name = "key", ty = "winit::keyboard::KeyCode", value = "key" },
+]
+
+[replace.chat_suggest_click]
+target = "sunrise_client_gameplay::game::client_side::chat::crate::game::ClientGame::chat_click"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_chat_click.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[replace.particle-add]
+target = "sunrise_client_render::particles::ParticleEngine::add_with"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_particle.rs"
+bindings = [{ name = "options", ty = "&ParticleOptions", value = "options" }]
+
+[replace.screen_move]
+target = "sunrise_client_gameplay::game::client_side::remote_vehicles::crate::game::ClientGame::remote_ride"
+kind = "HEAD"
+helper = "src/mixins/starling_move.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[replace.screen_keys_after]
+target = "sunrise_client_gameplay::game::client_side::passengers_client::ClientGame::seat_own_stands"
+kind = "HEAD"
+helper = "src/mixins/starling_move_after.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[replace.vanish_completions]
+target = "sunrise_client_gameplay::game::client_side::remote_client::commands::crate::game::ClientGame::handle_command_suggestions"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_completions.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }, { name = "packet", ty = "&CommandSuggestions", value = "&packet" }]
+
+[replace.sent_look]
+target = "sunrise_client_gameplay::game::client_side::remote_client::sync::crate::game::ClientGame::remote_send_state"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_look.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }, { name = "input", ty = "u8", value = "input" }]
+
+[replace.boat-ride]
+target = "sunrise_client_gameplay::game::client_side::remote_vehicles::crate::game::ClientGame::remote_ride"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_boat.rs"
+bindings = [{ name = "this", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }, { name = "keys", ty = "Keys", value = "keys" }]
+
+[replace.atmosphere_stars]
+target = "sunrise_client_gameplay::game::client_side::frame_geometry::crate::game::ClientGame::celestial_geometry"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_stars.rs"
+bindings = [{ name = "game", ty = "&crate::game::ClientGame<'_>", value = "&*self" }, { name = "sky", ty = "&sunrise_level::environment::Sky", value = "sky" }, { name = "rain", ty = "f32", value = "rain" }]
+
+[replace.reach]
+target = "sunrise_gameplay_common::game::crate::game::CommonGame::reach"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_reach.rs"
+bindings = [{ name = "common", ty = "&crate::game::CommonGame", value = "&*self" }]
+
+[replace.overlay]
+target = "sunrise_client_render::screen_effects::ScreenEffects::build"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_overlay.rs"
+bindings = [{ name = "this", ty = "&ScreenEffects", value = "&*self" }, { name = "input", ty = "&ScreenInputs<'_>", value = "input" }]
+
+[replace.noslow]
+target = "sunrise_game_data::move_input::modify_input"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_noslow.rs"
+bindings = [
+    { name = "input", ty = "[f32; 2]", value = "input" },
+    { name = "item_use", ty = "Option<f32>", value = "item_use" },
+    { name = "sneaking", ty = "Option<f32>", value = "sneaking" },
+]
+
+[[extra]]
+id = "starling_release"
+target = "sunrise_client_gameplay::game::client_side::render_settings::crate::game::ClientGame::rebuild_renderer"
+kind = "HEAD"
+helper = "src/mixins/starling_release.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[[extra]]
+id = "starling_relog"
+target = "sunrise_client_gameplay::game::client_side::remote_client::connection::crate::game::ClientGame::follow_retry"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/starling_relog.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::ClientGame<'_>", value = "&mut *self" }]
+
+[[module]]
+id = "starling_events"
+file = "crates/sunrise-client-gameplay/src/game.rs"
+name = "sunset_starling_events"
+source = "src/game/starling_events.rs"
+
+[[module]]
+id = "starling"
+file = "crates/sunrise-client-gameplay/src/game.rs"
+name = "sunset_starling"
+source = "src/game/starling.rs"
+
+# Crates for src/starling.rs, by the versions Starling locks. No features of ours: the game's own are the ones it ships.
+[dependencies]
+ab_glyph = "0.2.32"
+naga = { version = "30.0.1", default-features = false }
+pollster = "0.4"
+wgpu = { version = "30.0.1", default-features = false }
+
+[targets]
+"gui_move_click" = "sunrise_client_gameplay::game::client_side::remote_client::menu_interactions::crate::game::ClientGame::remote_menu_ops"
+"gui_move_throw" = "sunrise_client_gameplay::game::client_side::remote_client::menu_interactions::crate::game::ClientGame::remote_throw"
+"gui_move_quick_move" = "sunrise_client_gameplay::game::client_side::remote_client::menu_interactions::crate::game::ClientGame::remote_quick_move_all"
+"gui_move_shift" = "sunrise_client_gameplay::game::client_side::inventory_input::crate::game::ClientGame::has_shift_down"
+"gui_move_server_menu" = "sunrise_client_gameplay::game::client_side::remote_client::menu_interactions::crate::game::ClientGame::remote_menu_state"
+"autoclicker_input" = "sunrise_client_gameplay::game::client_side::remote_client::interaction_actions::crate::game::ClientGame::remote_handle_input"
+"antibot_spawn" = "sunrise_client_gameplay::game::client_side::remote_client::tracking::crate::game::ClientGame::spawn_entity"
+"antibot_despawn" = "sunrise_client_gameplay::game::client_side::remote_removal::ClientGame::remove_entities"
+"antibot_world" = "sunrise_client_gameplay::game::client_side::remote_client::session::crate::game::ClientGame::enter_remote_dimension"
+"key" = "sunrise_client_gameplay::game::client_side::play_input::crate::game::ClientGame::key_press_canceled"
+"tick" = "sunrise_client_gameplay::game::native_hooks::client_tick_post::crate::game::ClientGame::native_client_tick_post"
+"sky_real" = "sunrise_client_gameplay::game::client_side::options::crate::game::ClientGame::observe_fullscreen"
+"sky_frame" = "sunrise_client_gameplay::game::native_hooks::render_frame_pre::crate::game::ClientGame::native_render_frame_pre"
+"chat" = "sunrise_client_gameplay::game::client_side::chat::crate::game::ClientGame::handle_chat_input"
+"chat_suggest_scroll" = "sunrise_client_gameplay::game::client_side::chat::crate::game::ClientGame::chat_scroll"
+"chat_suggest_draw" = "sunrise_client_gameplay::game::client_side::screen_backgrounds_client::crate::game::ClientGame::draw_screen_phase"
+"send" = "sunrise_client_gameplay::game::client_side::remote_client::crate::game::ClientGame::send"
+"server_correction" = "sunrise_client_gameplay::game::client_side::remote_client::sync::crate::game::ClientGame::remote_teleport"
+"keys" = "sunrise_client_gameplay::game::client_side::play_input::crate::game::ClientGame::mapped_key"
+"buttons" = "sunrise_client_gameplay::game::client_side::play_input::crate::game::ClientGame::play_mouse"
+"peek" = "sunrise_client_gameplay::game::client_side::stations::tooltip::crate::game::ClientGame::draw_stack_tooltip_with"
+"peek-pinned" = "sunrise_client_gameplay::game::client_side::stations::crate::game::ClientGame::draw_slot_tooltip"
+"wheel" = "sunrise_client_gameplay::game::native_hooks::base::crate::game::ClientGame::native_mouse_scrolling"
+"perspective" = "sunrise_client_gameplay::game::client_side::perspective::crate::game::ClientGame::cycle_camera"
+"camera" = "sunrise_client_gameplay::game::client_side::perspective::crate::game::ClientGame::camera_view"
+"hand-item" = "sunrise_client_gameplay::game::client_side::item_draw::crate::game::ClientGame::submit_item_world"
+"scoreboard" = "sunrise_client_gameplay::game::client_side::scoreboard_client::crate::game::ClientGame::draw_scoreboard"
+"title" = "sunrise_client_gameplay::game::client_side::titles::ClientGame::draw_title"
+"arm-pose" = "sunrise_client_gameplay::game::client_side::frame_geometry::crate::game::ClientGame::first_person_arm"
+"sway" = "sunrise_client_lib::first_person::HandSway::rotation"
+"totem-pose" = "sunrise_client_lib::item_activation::animation_pose"
+"totem-tick" = "sunrise_client_lib::item_activation::ItemActivation::tick"
+"timer" = "sunrise_sim::clock::FixedStep::advance"
+"mouse_before" = "sunrise_client_gameplay::game::client_side::pointer_capture::crate::game::ClientGame::apply_mouse_look"
+"mouse_after" = "sunrise_client_gameplay::game::client_side::pointer_capture::crate::game::ClientGame::apply_mouse_look"
+"mob_hit" = "sunrise_client_gameplay::game::client_side::player_client::crate::game::ClientGame::client_mob_hit"
+"crit_click" = "sunrise_client_gameplay::game::client_side::remote_client::interaction_actions::crate::game::ClientGame::remote_start_attack"
+"packet_mine_held" = "sunrise_client_gameplay::game::client_side::remote_client::interaction_actions::crate::game::ClientGame::remote_continue_attack"
+"crystal" = "sunrise_client_gameplay::game::client_side::remote_client::interaction_actions::crate::game::ClientGame::remote_start_attack"
+"text" = "sunrise_client_gameplay::game::native_hooks::base::crate::game::ClientGame::native_text"
+"text_width" = "sunrise_client_gameplay::game::native_hooks::draw_measures::crate::game::ClientGame::native_text_width"
+"screen_input" = "sunrise_client_gameplay::game::client_side::remote_client::sync::crate::game::ClientGame::remote_send_state"
+"explode" = "sunrise_client_gameplay::game::client_side::lan_particles_client::ClientGame::remote_explode"
+"position_reminder" = "sunrise_client_lib::player_sync::PositionSender::update"
+"rf_click" = "sunrise_client_gameplay::game::client_side::window_handler::follow_keymap"
+"window_event" = "sunrise_client_gameplay::game::client_side::window_handler::follow_keymap"
+"hide_hud" = "sunrise_client_gameplay::game::client_side::chat::crate::game::ClientGame::toggle_hide_gui"
+"gui_top" = "sunrise_client_gameplay::game::client_side::dialogs::ClientGame::draw_dialog"
+"profile_drop" = "sunrise_client_gameplay::game::client_side::packs::crate::game::ClientGame::drop_pack_file"
+"vanish_connect" = "sunrise_client_gameplay::game::client_side::remote_client::connection::crate::game::ClientGame::connection_starts"
+"custom_crosshair" = "sunrise_client_gameplay::game::client_side::game_client::crate::game::ClientGame::hud_layers"
+"custom_block_outline" = "sunrise_client_gameplay::game::client_side::game_client::crate::game::ClientGame::hud_layers"
+"atmosphere_sync" = "sunrise_client_gameplay::game::client_side::game_client::crate::game::ClientGame::hud_layers"
+"atmosphere_release" = "sunrise_client_gameplay::game::client_side::packs::crate::game::ClientGame::apply_staged_pack"
+"atmosphere_finish" = "sunrise_client_gameplay::game::client_side::world_session::crate::game::ClientGame::finish_perf"
+"combat_use" = "sunrise_client_gameplay::game::client_side::remote_client::interaction_actions::crate::game::ClientGame::remote_use"
+"packet_tap" = "sunrise_client_gameplay::game::client_side::remote_client::crate::game::ClientGame::poll_remote"
+"scaffold_telly_use" = "sunrise_client_gameplay::game::client_side::remote_client::interaction_actions::crate::game::ClientGame::remote_use"
+"place_recipe" = "sunrise_client_gameplay::game::client_side::recipe_book::crate::game::ClientGame::place_book_recipe"
+"combat_use_hand" = "sunrise_client_gameplay::game::client_side::remote_client::use_item::crate::game::ClientGame::remote_use_item"
+"block_update" = "sunrise_client_gameplay::game::client_side::remote_client::break_prediction::crate::game::ClientGame::server_block"
+"input_consumed" = "sunrise_client_gameplay::game::client_side::remote_client::interaction_actions::crate::game::ClientGame::remote_handle_input"
+"input_screen" = "sunrise_client_gameplay::game::client_side::play_input::crate::game::ClientGame::track_toggle_screens"
+"durability_line" = "sunrise_client_gameplay::game::client_side::stations::tooltip::crate::game::ClientGame::draw_stack_tooltip_with"
+"auto_sign_open" = "sunrise_client_gameplay::game::client_side::sign_edit::ClientGame::remote_open_sign_editor"
+"ambience-fog" = "sunrise_client_gameplay::game::client_side::render_tick::crate::game::ClientGame::frame_fog"
+"scoreboard_offset" = "sunrise_client_gameplay::game::client_side::scoreboard_client::crate::game::ClientGame::draw_scoreboard"
+"menu_dark" = "sunrise_client_gameplay::game::client_side::screen_backgrounds_client::crate::game::ClientGame::render_transparent_background"
+"hurt-cam" = "sunrise_client_gameplay::game::client_side::fov::ClientGame::bob_matrix"
+"equip-hold" = "sunrise_client_gameplay::game::client_side::hand::crate::game::ClientGame::tick_hand"
+"block_outline_draw" = "sunrise_client_gameplay::game::native_hooks::base::crate::game::ClientGame::native_block_highlight"
+"water-tint" = "sunrise_client_gameplay::game::native_hooks::base::crate::game::ClientGame::native_biome_colors"
